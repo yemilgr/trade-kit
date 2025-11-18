@@ -89,19 +89,19 @@ class TradingApp(App):
     
     #account_panel {
         width: 1fr;
-        height: 12;
+        height: 10;
         background: $surface;
     }
     
     #positions_panel {
         width: 1fr;
-        height: 1fr;
+        height: 30;
         background: $surface;
     }
     
     #order_entry_panel {
         width: 1fr;
-        height: 18;
+        height: 30;
         background: $surface;
     }
     
@@ -174,7 +174,6 @@ class TradingApp(App):
             # Connection panel
             with Container(id="connection_panel", classes="panel"):
                 yield Label("Connection Status: ", id="connection_status")
-                yield Button("Reconnect", id="reconnect_btn", variant="primary")
             
             with Horizontal():
                 # Left column: Account and Positions
