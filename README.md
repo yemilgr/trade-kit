@@ -1,0 +1,142 @@
+# Trading TUI - Interactive Brokers Terminal Interface
+
+A simple, safety-focused terminal UI application for Interactive Brokers trading. Built with Textual and ib_async.
+
+## Features
+
+- **Connection Management**: Connect/reconnect to Interactive Brokers TWS or IB Gateway
+- **Account Overview**: View cash balance, net liquidation, and buying power
+- **Positions**: See all open positions with P&L
+- **Market Data**: Subscribe to real-time quotes for any symbol
+- **Simple Order Entry**: Place market orders (buy/sell shares only) with confirmation
+- **Activity Log**: Track connection events, errors, and order updates
+
+## Prerequisites
+
+1. **Python 3.11+** installed
+2. **Interactive Brokers TWS or IB Gateway** running locally
+3. **Paper Trading Account** (recommended for initial use)
+
+## Installation
+
+1. Clone or download this repository
+
+2. Create a virtual environment:
+   ```bash
+   python3 -m venv venv
+   source venv/bin/activate  # On Windows: venv\Scripts\activate
+   ```
+
+3. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+4. Configure your connection:
+   ```bash
+   cp .env.example .env
+   # Edit .env with your IB connection settings
+   ```
+
+## Configuration
+
+Edit `.env` file with your Interactive Brokers settings:
+
+```env
+IB_HOST=127.0.0.1
+IB_PORT=7497          # 7497 for paper trading, 7496 for live
+IB_CLIENT_ID=1
+```
+
+### TWS/Gateway Setup
+
+1. Open TWS or IB Gateway
+2. Go to **File → Global Configuration → API → Settings**
+3. Enable **"Enable ActiveX and Socket Clients"**
+4. Add `127.0.0.1` to **Trusted IP Addresses**
+5. For paper trading, use port **7497**
+6. Uncheck **"Read-Only API"** if you want to place orders
+
+## Usage
+
+Run the application:
+
+```bash
+python app.py
+```
+
+### Keyboard Shortcuts
+
+- **Tab**: Navigate between widgets
+- **Enter**: Activate buttons/inputs
+- **Ctrl+C**: Quit application
+- **Arrow keys**: Navigate lists and scroll
+
+### Workflow
+
+1. **Connect**: The app auto-connects on startup. Use "Reconnect" if needed.
+2. **View Account**: Account info updates automatically when connected.
+3. **Check Positions**: Scroll through your open positions.
+4. **Get Quotes**: Enter a symbol (e.g., AAPL) and click "Subscribe" for real-time data.
+5. **Place Orders**:
+   - Enter symbol and quantity
+   - Select BUY or SELL
+   - Review confirmation dialog
+   - Confirm to submit
+
+## Safety Features
+
+- **Market orders only**: No complex order types
+- **Confirmation dialogs**: All orders require explicit confirmation
+- **Paper trading defaults**: Example config uses paper trading port
+- **Read-only first**: View account/positions before trading
+- **Input validation**: Ensures valid symbols and quantities
+
+## Project Structure
+
+```
+trading_tui/
+├── app.py           # Main Textual TUI application
+├── ib_client.py     # Interactive Brokers client wrapper
+├── models.py        # Data models (Account, Position, Quote, etc.)
+├── config.py        # Configuration loader
+├── requirements.txt # Python dependencies
+├── .env.example     # Example environment configuration
+└── README.md        # This file
+```
+
+## Troubleshooting
+
+**Connection fails:**
+- Ensure TWS/IB Gateway is running
+- Check port number (7497 for paper, 7496 for live)
+- Verify API settings in TWS (socket clients enabled)
+- Check firewall settings
+
+**No market data:**
+- Ensure you have market data subscriptions in your IB account
+- Some symbols require specific data permissions
+- Paper trading accounts have limited real-time data
+
+**Orders not working:**
+- Verify API is not set to "Read-Only" in TWS
+- Ensure you're connected to the correct account (paper vs. live)
+- Check account has sufficient buying power
+
+## Limitations
+
+This is a simple educational tool with intentional limitations:
+
+- Market orders only (no limit, stop, etc.)
+- Stocks/shares only (no options, futures, forex)
+- Single-leg orders only
+- No advanced features (algo orders, bracket orders, etc.)
+- No backtesting or strategy execution
+
+## License
+
+MIT License - Use at your own risk. This is educational software for paper trading.
+
+## Disclaimer
+
+**This software is for educational purposes only. Trading involves risk. Always test thoroughly with paper trading before considering live trading. The authors assume no responsibility for financial losses.**

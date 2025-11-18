@@ -1,0 +1,54 @@
+"""Configuration loader for Interactive Brokers connection settings."""
+import os
+from dataclasses import dataclass
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
+
+
+@dataclass
+class IBConfig:
+    """Interactive Brokers connection configuration."""
+    
+    host: str
+    port: int
+    client_id: int
+    
+    @classmethod
+    def from_env(cls) -> "IBConfig":
+        """Load configuration from environment variables.
+        
+        Returns:
+            IBConfig: Configuration instance with values from environment.
+            
+        Raises:
+            ValueError: If required environment variables are missing or invalid.
+        """
+        host = os.getenv("IB_HOST", "127.0.0.1")
+        
+        try:
+            port = int(os.getenv("IB_PORT", 4002))
+        except ValueError:
+            raise ValueError("IB_PORT must be a valid integer")
+        
+        try:
+            client_id = int(os.getenv("IB_CLIENT_ID", 1))
+        except ValueError:
+            raise ValueError("IB_CLIENT_ID must be a valid integer")
+        
+        return cls(host=host, port=port, client_id=client_id)
+    
+    @property
+    def is_paper_trading(self) -> bool:
+        """Check if this is a paper trading configuration.
+        
+        Returns:
+            bool: True if port is 4002 (paper trading), False otherwise.
+        """
+        return self.port == 4002
+    
+    def __str__(self) -> str:
+        """String representation of configuration."""
+        mode = "PAPER" if self.is_paper_trading else "LIVE"
+        return f"IBConfig({self.host}:{self.port}, client={self.client_id}, mode={mode})"

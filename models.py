@@ -1,0 +1,152 @@
+"""Data models for the trading TUI application."""
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import Optional
+
+
+class OrderSide(Enum):
+    """Order side enumeration."""
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class LogLevel(Enum):
+    """Log message severity levels."""
+    INFO = "INFO"
+    WARNING = "WARNING"
+    ERROR = "ERROR"
+    SUCCESS = "SUCCESS"
+
+
+@dataclass
+class Account:
+    """Account information data model."""
+    
+    account_id: str
+    cash_balance: float = 0.0
+    net_liquidation: float = 0.0
+    buying_power: float = 0.0
+    
+    def __str__(self) -> str:
+        """Formatted string representation."""
+        return (
+            f"Account: {self.account_id}\n"
+            f"Cash: ${self.cash_balance:,.2f}\n"
+            f"Net Liq: ${self.net_liquidation:,.2f}\n"
+            f"Buying Power: ${self.buying_power:,.2f}"
+        )
+
+
+@dataclass
+class Position:
+    """Open position data model."""
+    
+    symbol: str
+    quantity: float
+    avg_cost: float
+    market_price: float = 0.0
+    market_value: float = 0.0
+    unrealized_pnl: float = 0.0
+    realized_pnl: float = 0.0
+    
+    @property
+    def total_pnl(self) -> float:
+        """Total profit/loss (realized + unrealized)."""
+        return self.realized_pnl + self.unrealized_pnl
+    
+    def __str__(self) -> str:
+        """Formatted string representation."""
+        return (
+            f"{self.symbol}: {self.quantity:,.0f} @ ${self.avg_cost:.2f} | "
+            f"Mkt: ${self.market_price:.2f} | "
+            f"P&L: ${self.unrealized_pnl:,.2f}"
+        )
+
+
+@dataclass
+class Quote:
+    """Real-time market quote data model."""
+    
+    symbol: str
+    last_price: float = 0.0
+    bid: float = 0.0
+    ask: float = 0.0
+    bid_size: int = 0
+    ask_size: int = 0
+    volume: int = 0
+    last_update: Optional[datetime] = None
+    
+    @property
+    def spread(self) -> float:
+        """Bid-ask spread."""
+        if self.bid > 0 and self.ask > 0:
+            return self.ask - self.bid
+        return 0.0
+    
+    @property
+    def mid_price(self) -> float:
+        """Mid-point between bid and ask."""
+        if self.bid > 0 and self.ask > 0:
+            return (self.bid + self.ask) / 2
+        return self.last_price
+    
+    def __str__(self) -> str:
+        """Formatted string representation."""
+        return (
+            f"{self.symbol}: Last ${self.last_price:.2f} | "
+            f"Bid ${self.bid:.2f} x {self.bid_size} | "
+            f"Ask ${self.ask:.2f} x {self.ask_size} | "
+            f"Vol {self.volume:,}"
+        )
+
+
+@dataclass
+class Order:
+    """Order data model for trade requests."""
+    
+    symbol: str
+    side: OrderSide
+    quantity: int
+    order_type: str = "MKT"  # Market order only for now
+    order_id: Optional[int] = None
+    status: str = "PreSubmit"
+    filled_quantity: int = 0
+    avg_fill_price: float = 0.0
+    submit_time: Optional[datetime] = None
+    
+    @property
+    def is_filled(self) -> bool:
+        """Check if order is completely filled."""
+        return self.status == "Filled" and self.filled_quantity == self.quantity
+    
+    @property
+    def is_active(self) -> bool:
+        """Check if order is still active (not filled or cancelled)."""
+        return self.status in ("PreSubmit", "Submitted", "PartiallyFilled")
+    
+    def __str__(self) -> str:
+        """Formatted string representation."""
+        return (
+            f"{self.side.value} {self.quantity} {self.symbol} @ {self.order_type} | "
+            f"Status: {self.status}"
+        )
+
+
+@dataclass
+class LogMessage:
+    """Log message for the activity panel."""
+    
+    timestamp: datetime
+    level: LogLevel
+    message: str
+    
+    def __str__(self) -> str:
+        """Formatted string representation."""
+        time_str = self.timestamp.strftime("%H:%M:%S")
+        return f"[{time_str}] [{self.level.value}] {self.message}"
+    
+    @property
+    def style_class(self) -> str:
+        """CSS class name for styling based on log level."""
+        return f"log-{self.level.value.lower()}"
