@@ -108,34 +108,6 @@ class IBClient:
                 cash_balance=float(account_dict.get("CashBalance", "0")),
                 buying_power=float(account_dict.get("BuyingPower", "0")),
             )
-            
-            # Parse account data
-            # account_id = None
-            # cash = 0.0
-            # net_liq = 0.0
-            # buying_power = 0.0
-
-            # for av in account_values:
-            #     if av.tag == "AccountCode":
-            #         account_id = av.value
-            #     elif av.tag == "TotalCashBalance" and av.currency == "USD":
-            #         cash = float(av.value)
-            #     elif av.tag == "NetLiquidation" and av.currency == "USD":
-            #         net_liq = float(av.value)
-            #     elif av.tag == "BuyingPower" and av.currency == "USD":
-            #         buying_power = float(av.value)
-
-            # if not account_id:
-            #     # Fallback to managed accounts
-            #     accounts = self.ib.managedAccounts()
-            #     account_id = accounts[0] if accounts else "Unknown"
-
-            # self.account = Account(
-            #     account_id=account_id,
-            #     cash_balance=cash,
-            #     net_liquidation=net_liq,
-            #     buying_power=buying_power,
-            # )
 
             if self.on_account_update:
                 self.on_account_update(self.account)
@@ -278,11 +250,13 @@ class IBClient:
     def _on_account_summary(self, value: AccountValue):
         """Callback for account summary updates."""
         # Trigger full account update
+        self._log(LogLevel.DEBUG, "Account summary update received")
         asyncio.create_task(self.update_account())
 
     def _on_position(self, position: PortfolioItem):
         """Callback for position updates."""
         # Trigger full positions update
+        self._log(LogLevel.DEBUG, "Position update received")
         asyncio.create_task(self.update_positions())
 
     def _on_ticker_update(self, ticker: Ticker, symbol: str):
