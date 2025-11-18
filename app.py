@@ -205,8 +205,9 @@ class TradingApp(App):
             self.action_reconnect()
 
         elif button_id in ("buy_btn", "sell_btn"):
-            await self.handle_order_button(button_id)
+            self.handle_order_button(button_id)
 
+    @work(exclusive=True)
     async def handle_order_button(self, button_id: str):
         """Handle buy/sell button press."""
         symbol_input = self.query_one("#order_symbol", Input)
