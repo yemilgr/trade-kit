@@ -100,35 +100,42 @@ class IBClient:
 
         try:
             # Request account summary
-            account_values = self.ib.accountSummary()
-
-            # Parse account data
-            account_id = None
-            cash = 0.0
-            net_liq = 0.0
-            buying_power = 0.0
-
-            for av in account_values:
-                if av.tag == "AccountCode":
-                    account_id = av.value
-                elif av.tag == "TotalCashBalance" and av.currency == "USD":
-                    cash = float(av.value)
-                elif av.tag == "NetLiquidation" and av.currency == "USD":
-                    net_liq = float(av.value)
-                elif av.tag == "BuyingPower" and av.currency == "USD":
-                    buying_power = float(av.value)
-
-            if not account_id:
-                # Fallback to managed accounts
-                accounts = self.ib.managedAccounts()
-                account_id = accounts[0] if accounts else "Unknown"
-
+            account_values = self.ib.accountValues()
+            account_dict: Dict[str, str] = {av.tag: av.value for av in account_values}
             self.account = Account(
-                account_id=account_id,
-                cash_balance=cash,
-                net_liquidation=net_liq,
-                buying_power=buying_power,
+                account_id=account_dict.get("AccountCode", ""),
+                net_liquidation=float(account_dict.get("NetLiquidation", "0")),
+                cash_balance=float(account_dict.get("CashBalance", "0")),
+                buying_power=float(account_dict.get("BuyingPower", "0")),
             )
+            
+            # Parse account data
+            # account_id = None
+            # cash = 0.0
+            # net_liq = 0.0
+            # buying_power = 0.0
+
+            # for av in account_values:
+            #     if av.tag == "AccountCode":
+            #         account_id = av.value
+            #     elif av.tag == "TotalCashBalance" and av.currency == "USD":
+            #         cash = float(av.value)
+            #     elif av.tag == "NetLiquidation" and av.currency == "USD":
+            #         net_liq = float(av.value)
+            #     elif av.tag == "BuyingPower" and av.currency == "USD":
+            #         buying_power = float(av.value)
+
+            # if not account_id:
+            #     # Fallback to managed accounts
+            #     accounts = self.ib.managedAccounts()
+            #     account_id = accounts[0] if accounts else "Unknown"
+
+            # self.account = Account(
+            #     account_id=account_id,
+            #     cash_balance=cash,
+            #     net_liquidation=net_liq,
+            #     buying_power=buying_power,
+            # )
 
             if self.on_account_update:
                 self.on_account_update(self.account)
