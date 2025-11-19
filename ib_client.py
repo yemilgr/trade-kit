@@ -3,10 +3,10 @@
 import asyncio
 from datetime import datetime
 from typing import Callable, Optional, List, Dict
-from ib_async import IB, Stock, MarketOrder, AccountValue, PortfolioItem, Ticker, Trade
+from ib_async import IB, Stock, MarketOrder, AccountValue, PortfolioItem, Ticker, Trade, Option, OptionChain
 
 from config import IBConfig
-from models import Account, Position, Quote, Order, OrderSide, LogMessage, LogLevel
+from models import Account, Position, Quote, Order, Opt, OrderSide, LogMessage, LogLevel
 
 
 class IBClient:
@@ -77,9 +77,10 @@ class IBClient:
             self.ib.orderStatusEvent += self._on_order_status
 
             # Request initial data
+            # self.ib.managedAccounts()
             await self.update_account()
             await self.update_positions()
-
+            
             return True
         except Exception as e:
             self.connected = False
@@ -195,9 +196,138 @@ class IBClient:
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to unsubscribe from {symbol}: {str(e)}")
 
-    async def place_order(
-        self, symbol: str, side: OrderSide, quantity: int
-    ) -> Optional[Order]:
+    async def get_stock(self, symbol: str) -> Optional[Stock]:
+        """Retrieve the Ticker object for a given stock symbol.
+        Args:
+            symbol: Stock symbol to get ticker for.
+        """
+
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return None
+
+        try:
+            contract = Stock(symbol, "SMART", "USD")
+            self.ib.qualifyContracts(contract)
+            return contract
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to retrieve ticker for {symbol}: {str(e)}")
+            return None
+
+    async def get_options_chain(self, symbol: str, right: str = "C", moneyness: str = "OTM", num_options: int = 10) -> List[Opt]:
+        """Retrieve options chain for a given symbol.
+        Args:
+            symbol: Stock symbol to get options for.
+            right: "C" for calls, "P" for puts.
+            moneyness: "ITM", "ATM", or "OTM" to filter options.
+            num_options: Number of options to return.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return []
+
+        # normalize inputs
+        symbol = symbol.upper()
+        right = right.upper()
+        moneyness = moneyness.upper()
+
+        stock = await self.get_stock(symbol)
+        if not stock:
+            self._log(LogLevel.ERROR, f"No market data for {symbol}")
+            return []
+        
+        try:
+            # 1 - get stock ticker to determine current price
+            [stock_ticker] = self.ib.reqTickers(stock)
+            ticker_current_price = stock_ticker.marketPrice()
+
+            # 2 - request option chains
+            chains = self.ib.reqSecDefOptParams(
+                underlyingSymbol=symbol,
+                futFopExchange="",
+                underlyingSecType=stock.secType,
+                underlyingConId=stock.conId,
+            )
+
+            if not chains:
+                self._log(LogLevel.ERROR, f"No options chains found for {symbol}")
+                return []
+
+            #  3 - select the first chain (usually the relevant one)
+            chain = next(c for c in chains if c.tradingClass == symbol and c.exchange == "SMART")
+
+            # 4 - select the nearest expiration
+            expiration = sorted(chain.expirations)[0]
+
+            # 5 - sort strikes based on moneyness
+            strikes = sorted(chain.strikes)
+
+            if moneyness == "OTM":
+                if right == "C": # Call
+                    filtered_strikes = [s for s in all_strikes if s > ticker_current_price]
+                else:  # Put
+                    filtered_strikes = [s for s in all_strikes if s < ticker_current_price]
+                    filtered_strikes.reverse()
+            elif moneyness == "ITM":
+                if right == "C":
+                    filtered_strikes = [s for s in all_strikes if s < ticker_current_price]
+                    filtered_strikes.reverse()
+                else:  # Put
+                    filtered_strikes = [s for s in all_strikes if s > ticker_current_price]
+            elif moneyness == "ATM":
+                filtered_strikes = sorted(
+                    all_strikes, key=lambda x: abs(x - ticker_current_price)
+                )
+            else:  # 'ALL'
+                filtered_strikes = all_strikes
+
+            if not filtered_strikes:
+                self._log(LogLevel.ERROR, f"No strikes found for {symbol} with specified moneyness")
+                return []
+            
+            # 6 - select top N strikes
+            selected_strikes = filtered_strikes[:num_options]
+
+            # 7 - create Options contracts and request market data
+            option_contracts = [
+                Option(
+                    symbol=symbol,
+                    lastTradeDateOrContractMonth=expiration,
+                    strike=strike,
+                    right=right,
+                    exchange=chain.exchange,
+                    tradingClass=chain.tradingClass,
+                )
+                for strike in selected_strikes
+            ]
+
+            # 8 - Qualify contracts and get market data
+            qualified_contracts = self.ib.qualifyContracts(*option_contracts)
+            qualified_contracts = [opt for opt in qualified_contracts if opt is not None]
+
+            # 9 - Request market data for each option and build Opt objects
+            options_tickers = self.ib.reqTickers(*qualified_contracts)
+            option_list = []
+
+            for opt_ticker in options_tickers:
+                option_list.append(
+                    Opt(
+                        symbol=symbol,
+                        contract=opt_ticker.contract,
+                        close=opt_ticker.close if opt_ticker.close else 0.0,
+                        bid=opt_ticker.bid if opt_ticker.bid else 0.0,
+                        ask=opt_ticker.ask if opt_ticker.ask else 0.0,
+                        volume=opt_ticker.volume if opt_ticker.volume else 0,
+                        greeks=opt_ticker.modelGreeks
+                    )
+                )
+
+            return option_list
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to retrieve options chain for {symbol}: {str(e)}")
+            return []
+
+    async def place_order(self, symbol: str, side: OrderSide, quantity: int) -> Optional[Order]:
         """Place a market order.
 
         Args:
