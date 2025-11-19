@@ -264,11 +264,7 @@ class TradingApp(App):
         self.exit()
 
 
-def main():
+if __name__ == "__main__":
     """Entry point for the application."""
     app = TradingApp()
     app.run()
-
-
-if __name__ == "__main__":
-    main()

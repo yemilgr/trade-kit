@@ -74,12 +74,13 @@ class IBClient:
             self.ib.accountSummaryEvent += self._on_account_summary
             self.ib.positionEvent += self._on_position
             self.ib.orderStatusEvent += self._on_order_status
+            # self.ib.updatePortfolioEvent += self._on_portfolio_update
 
             # Request initial data
             await self.update_account()
             await self.update_positions()
 
-            return True
+            return self.connected
 
         except Exception as e:
             self.connected = False
@@ -292,6 +293,7 @@ class IBClient:
         Args:
             trade: ib_async Trade object with order status.
         """
+        self._log(LogLevel.DEBUG, "Order status update received")
         try:
             status = trade.orderStatus.status
             filled = trade.orderStatus.filled
