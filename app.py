@@ -144,9 +144,8 @@ class TradingApp(App):
     @work(exclusive=True)
     async def connect_to_ib(self):
         """Connect to Interactive Brokers."""
-        success = await self.client.connect()
-        self.update_connection_status(success)
-                
+        connected = await self.client.connect()
+        self.update_connection_status(connected)
 
     def update_connection_status(self, connected: bool):
         """Update connection status display."""

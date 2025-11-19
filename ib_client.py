@@ -72,16 +72,15 @@ class IBClient:
 
             # Set up event handlers
             self.ib.accountSummaryEvent += self._on_account_summary
+            self.ib.updatePortfolioEvent += self._on_portfolio_update
             self.ib.positionEvent += self._on_position
             self.ib.orderStatusEvent += self._on_order_status
-            # self.ib.updatePortfolioEvent += self._on_portfolio_update
 
             # Request initial data
             await self.update_account()
             await self.update_positions()
 
-            return self.connected
-
+            return True
         except Exception as e:
             self.connected = False
             self._log(LogLevel.ERROR, f"Connection failed: {str(e)}")
@@ -132,6 +131,7 @@ class IBClient:
                     symbol=item.contract.symbol,
                     localSymbol=item.contract.localSymbol,
                     quantity=item.position,
+                    
                     avg_cost=item.averageCost,
                     market_price=item.marketPrice,
                     market_value=item.marketValue,
@@ -254,6 +254,12 @@ class IBClient:
         # Trigger full account update
         self._log(LogLevel.DEBUG, "Account summary update received")
         asyncio.create_task(self.update_account())
+
+    def _on_portfolio_update(self, item: PortfolioItem):
+        """Callback for portfolio updates."""
+        # Trigger full positions update
+        self._log(LogLevel.DEBUG, "Portfolio update received")
+        asyncio.create_task(self.update_positions())
 
     def _on_position(self, position: PortfolioItem):
         """Callback for position updates."""
