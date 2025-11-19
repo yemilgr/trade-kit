@@ -70,6 +70,7 @@ class TradingApp(App):
     CSS_PATH = "app.css"
     BINDINGS = [
         ("q", "quit", "Quit"),
+        ("d", "toggle_theme", "Toggle theme"),
         # ("r", "reconnect", "Reconnect"),
     ]
 
@@ -264,6 +265,9 @@ class TradingApp(App):
         await self.client.disconnect()
         self.exit()
 
+    def action_toggle_theme(self) -> None:
+        """An action to toggle theme."""
+        self.theme = ("textual-dark" if self.theme == "textual-light" else "textual-light")
 
 if __name__ == "__main__":
     """Entry point for the application."""

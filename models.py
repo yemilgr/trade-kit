@@ -13,6 +13,7 @@ class OrderSide(Enum):
 
 class LogLevel(Enum):
     """Log message severity levels."""
+    DEBUG = "DEBUG"
     INFO = "INFO"
     WARNING = "WARNING"
     ERROR = "ERROR"
