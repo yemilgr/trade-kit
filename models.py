@@ -43,6 +43,7 @@ class Position:
     """Open position data model."""
     
     symbol: str
+    localSymbol: str
     quantity: float
     avg_cost: float
     market_price: float = 0.0
@@ -55,6 +56,12 @@ class Position:
         """Total profit/loss (realized + unrealized)."""
         return self.realized_pnl + self.unrealized_pnl
     
+    def total_pnl_percentage(self) -> float:
+        """Total P&L as a percentage of the invested amount."""
+        if self.avg_cost * self.quantity != 0:
+            return (self.total_pnl / (self.avg_cost * self.quantity)) * 100
+        return 0.0
+
     def __str__(self) -> str:
         """Formatted string representation."""
         return (

@@ -122,7 +122,7 @@ class IBClient:
             return
 
         try:
-            portfolio_items = self.ib.portfolio()
+            portfolio_items: List[PortfolioItem] = self.ib.portfolio()
 
             self.positions.clear()
             positions_list = []
@@ -130,6 +130,7 @@ class IBClient:
             for item in portfolio_items:
                 position = Position(
                     symbol=item.contract.symbol,
+                    localSymbol=item.contract.localSymbol,
                     quantity=item.position,
                     avg_cost=item.averageCost,
                     market_price=item.marketPrice,

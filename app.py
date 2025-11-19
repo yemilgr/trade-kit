@@ -108,7 +108,7 @@ class TradingApp(App):
                         yield Label("📈 Positions", id="positions_title")
                         table = DataTable(id="positions_table")
                         table.add_columns(
-                            "Symbol", "Qty", "Avg Cost", "Mkt Price", "P&L"
+                            "Symbol", "Qty", "Avg Cost", "Mkt Price", "Mkt Value", "P&L", "P&L %"
                         )
                         yield table
 
@@ -185,11 +185,13 @@ class TradingApp(App):
 
         for pos in positions:
             table.add_row(
-                pos.symbol,
+                pos.localSymbol or pos.symbol,
                 f"{pos.quantity:,.0f}",
                 f"${pos.avg_cost:.2f}",
                 f"${pos.market_price:.2f}",
-                f"${pos.unrealized_pnl:,.2f}"
+                f"${pos.market_value:,.2f}",
+                f"${pos.total_pnl:,.2f}",
+                f"{pos.total_pnl_percentage():.2f}%"
             )
 
     def on_order_update(self, order: Order):
