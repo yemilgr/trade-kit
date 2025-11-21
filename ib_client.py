@@ -8,6 +8,7 @@ from ib_async import (
     Stock,
     MarketOrder,
     LimitOrder,
+    StopOrder,
     AccountValue,
     PortfolioItem,
     Ticker,
@@ -18,7 +19,7 @@ from ib_async import (
 
 from ib_config import IBConfig
 from models import Account, Position, Quote, Order, Opt, OrderSide, LogMessage, LogLevel
-
+from opt_utils import best_opt
 
 class IBClient:
     """Wrapper for Interactive Brokers API using ib_async.
@@ -218,7 +219,7 @@ class IBClient:
 
         try:
             contract = Stock(symbol, "SMART", "USD")
-            await self.ib.qualifyContracts(contract)
+            await self.ib.qualifyContractsAsync(contract)
             return contract
         except Exception as e:
             self._log(
@@ -341,18 +342,18 @@ class IBClient:
         symbol = symbol.upper()
         right = right.upper()
         stock = Stock(symbol, "SMART", "USD")
-        self.ib.qualifyContracts(stock)
+        await self.ib.qualifyContractsAsync(stock)
         self._log(
             LogLevel.INFO, f"Qualified stock: {stock.symbol} (conId: {stock.conId})"
         )
 
         # Get current stock price
-        [stock_ticker] = self.ib.reqTickers(stock)
+        [stock_ticker] = await self.ib.reqTickersAsync(stock)
         ticker_current_price = stock_ticker.marketPrice()
         self._log(LogLevel.INFO, f"Current price of {symbol}: {ticker_current_price}")
 
         # Step 2: Get option chains
-        chains = self.ib.reqSecDefOptParams(
+        chains = await self.ib.reqSecDefOptParamsAsync(
             underlyingSymbol=stock.symbol,
             futFopExchange="",
             underlyingSecType=stock.secType,
@@ -416,11 +417,13 @@ class IBClient:
         ]
 
         # Step 6: Qualify the option contracts
-        qualified_options = self.ib.qualifyContracts(*option_contracts)
+        qualified_options = await self.ib.qualifyContractsAsync(*option_contracts)
         qualified_options = [opt for opt in qualified_options if opt is not None]
-        print(f"Qualified {len(qualified_options)} option contracts.")
+        self._log(LogLevel.INFO, f"Qualified {len(qualified_options)} option contracts.")
 
         # Step 7: Get market data for the options
+        # option_tickers: List[Ticker] = await self.ib.reqTickersAsync(*qualified_options)
+
         option_tickers: List[Ticker] = []
         for opt in qualified_options:
             option_tickers.append(
@@ -431,8 +434,8 @@ class IBClient:
                     regulatorySnapshot=False,
                 )
             )
-
-        # Wait for market data to populate
+        
+        # Wait a bit for greeks to populate
         await asyncio.sleep(2)
 
         option_list: List[Opt] = []
@@ -471,10 +474,13 @@ class IBClient:
                 )
             )
 
+        for option in option_list:
+            self._log(LogLevel.DEBUG, str(option))
+
         return option_list or []
 
     async def place_opt_order(
-        self, option: Opt, action: str, quantity: int = 1, order_type: str = "LMT"
+        self, option_chain: List[Opt], action: str, quantity: int = 1, order_type: str = "LMT"
     ) -> List[Trade]:
         """Place a limit order for an option contract.
 
@@ -490,6 +496,13 @@ class IBClient:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return []
 
+        option = best_opt(option_chain)
+        if not option:
+            self._log(LogLevel.ERROR, "No suitable option found to place order")
+            return []
+
+        self._log(LogLevel.INFO, f"Placing {order_type} order for {action} {quantity} for {option.local_symbol}")
+
         # 1- Create option contract from Opt object
         option_contract = Option(
             symbol=option.symbol,
@@ -500,7 +513,8 @@ class IBClient:
         )
 
         # 2- Qualify the contract
-        self.ib.qualifyContracts(option_contract)
+        await self.ib.qualifyContractsAsync(option_contract)
+        self._log(LogLevel.INFO, f"Qualified option: {option_contract.localSymbol}")
 
         # 3- Create order
         limit_price = option.ask if action.upper() == "BUY" else option.bid

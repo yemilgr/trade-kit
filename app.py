@@ -20,7 +20,6 @@ from textual import work
 
 from ib_config import IBConfig
 from ib_client import IBClient
-from opt_utils import best_opt
 from models import Account, Position, Order, OrderSide, LogMessage, LogLevel
 
 
@@ -49,6 +48,7 @@ class ConfirmOrderScreen(ModalScreen[bool]):
 
     BINDINGS = [
         ("escape", "dismiss_cancel", "Cancel"),
+        ("enter", "confirm_yes", "Confirm"),
     ]
 
     def __init__(self, right: str):
@@ -91,6 +91,13 @@ class ConfirmOrderScreen(ModalScreen[bool]):
             self.dismiss((True, self.symbol))
         else:
             self.dismiss((False, ""))
+
+    def action_confirm_yes(self) -> None:
+        """Confirm the order when Enter is pressed."""
+        # Capture the symbol from the input
+        symbol_input = self.query_one("#symbol", Input)
+        self.symbol = symbol_input.value.strip().upper()
+        self.dismiss((True, self.symbol))
 
     def action_dismiss_cancel(self) -> None:
         """Dismiss the modal with False (cancel) when Esc is pressed."""
@@ -220,8 +227,7 @@ class TradingApp(App):
 
     def on_order_update(self, order: Order):
         """Handle order status updates."""
-        order_status = self.query_one("#order_status", Label)
-        order_status.update(f"Order {order.order_id}: {order.status}")
+        pass
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle button presses."""
@@ -250,10 +256,9 @@ class TradingApp(App):
 
         if confirmed and symbol:
             chain = await self.client.get_opt_chain(
-                symbol, right="C", moneyness="OTM", num_options=15
+                symbol, right="C", moneyness="OTM", num_options=10
             )
-            # best_option = best_opt(chain)
-            # self.client.place_opt_order(best_option, action="BUY")
+            await self.client.place_opt_order(option_chain=chain, action="BUY")
 
     @work(exclusive=True)
     async def action_order_put(self):
@@ -262,10 +267,9 @@ class TradingApp(App):
 
         if confirmed and symbol:
             chain = await self.client.get_opt_chain(
-                symbol, right="P", moneyness="OTM", num_options=15
+                symbol, right="P", moneyness="OTM", num_options=10
             )
-            best_option = best_opt(chain)
-            self.client.place_opt_order(best_option, action="BUY")
+            await self.client.place_opt_order(option_chain=chain, action="BUY")
 
     async def action_quit(self):
         """Quit the application."""

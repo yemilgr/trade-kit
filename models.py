@@ -179,6 +179,18 @@ class Opt:
             return self.ask - self.bid
         return 0.0
 
+    def __str__(self) -> str:
+        """Formatted string representation."""
+        return (
+            f"{self.local_symbol} | {self.expiration} | "
+            f"Strike: {self.strike} | Right: {self.right} | "
+            f"Bid: {self.bid} | Ask: {self.ask} | "
+            f"IV: {self.implied_volatility:.2%} | " 
+            f"Delta: {self.delta:.2f} | Gamma: {self.gamma:.2f} | "
+            f"Theta: {self.theta:.2f} | "
+            f"Vol: {self.volume:,} | OI: {self.open_interest:,}"
+        )
+
 @dataclass
 class LogMessage:
     """Log message for the activity panel."""
