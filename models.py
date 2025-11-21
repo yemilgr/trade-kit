@@ -182,7 +182,7 @@ class Opt:
         return 0.0
 
     @property
-    def iv(self) -> float:
+    def implied_volatility(self) -> float:
         """Implied volatility from greeks."""
         if self.greeks and hasattr(self.greeks, 'impliedVol'):
             return self.greeks.impliedVol

@@ -3,11 +3,11 @@
 import asyncio
 from datetime import datetime
 from typing import Callable, Optional, List, Dict
-from ib_async import IB, Stock, MarketOrder, AccountValue, PortfolioItem, Ticker, Trade, Option, OptionChain
+from ib_async import IB, Stock, MarketOrder, LimitOrder, AccountValue, PortfolioItem, Ticker, Trade, Option, OptionChain
 
-from config import IBConfig
+from ib_config import IBConfig
 from models import Account, Position, Quote, Order, Opt, OrderSide, LogMessage, LogLevel
-
+from algo import get_best_option
 
 class IBClient:
     """Wrapper for Interactive Brokers API using ib_async.
@@ -208,7 +208,7 @@ class IBClient:
 
         try:
             contract = Stock(symbol, "SMART", "USD")
-            self.ib.qualifyContracts(contract)
+            await self.ib.qualifyContracts(contract)
             return contract
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to retrieve ticker for {symbol}: {str(e)}")
@@ -242,7 +242,7 @@ class IBClient:
             ticker_current_price = stock_ticker.marketPrice()
 
             # 2 - request option chains
-            chains = self.ib.reqSecDefOptParams(
+            chains = await self.ib.reqSecDefOptParams(
                 underlyingSymbol=symbol,
                 futFopExchange="",
                 underlyingSecType=stock.secType,
@@ -379,6 +379,61 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Failed to place order: {str(e)}")
             return None
 
+    async def place_best_option_order(self, symbol: str, side: OrderSide = OrderSide.BUY, right: str = "C", quantity: int = 1) -> Optional[Order]:
+        """Place a limit order for best available option contract.
+        Args:
+            symbol: Stock symbol to trade options for.
+            right: "C" for call, "P" for put.
+            quantity: Number of contracts to buy.
+        Returns:
+            Order object if submitted successfully, None otherwise.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return None
+        
+        try:
+            options = await self.get_options_chain(symbol, right=right, moneyness="OTM", num_options=20)
+            if not options:
+                self._log(LogLevel.ERROR, f"No options available for {symbol}")
+                return None
+
+            # Select the first option as the best available
+            option = get_best_option(options)
+            if not option:
+                self._log(LogLevel.ERROR, f"No suitable options found for {symbol}")
+                return None
+
+            # Qualify the contract
+            await self.ib.qualifyContracts(option.contract)
+            
+            # Create market order
+            ib_order = LimitOrder(action="BUY", totalQuantity=quantity, lmtPrice=option.ask)
+
+            # Place order
+            trade = self.ib.placeOrder(option.contract, ib_order)
+
+            # Create our order object
+            order = Order(
+                symbol=symbol,
+                side=OrderSide.BUY,
+                quantity=quantity,
+                order_type="LMT",
+                order_id=trade.order.orderId,
+                status=trade.orderStatus.status,
+                submit_time=datetime.now(),
+            )
+
+            self._log(
+                LogLevel.INFO,
+                f"Option order placed: BUY {quantity} {symbol} {right} @ LMT (ID: {order.order_id})",
+            )
+
+            return order
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to place option order: {str(e)}")
+            return None
+
     def _on_account_summary(self, value: AccountValue):
         """Callback for account summary updates."""
         # Trigger full account update
@@ -395,7 +450,6 @@ class IBClient:
         """Callback for position updates."""
         # Trigger full positions update
         self._log(LogLevel.DEBUG, "Position update received")
-        asyncio.create_task(self.update_positions())
 
     def _on_ticker_update(self, ticker: Ticker, symbol: str):
         """Callback for market data updates.
