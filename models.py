@@ -5,6 +5,13 @@ from enum import Enum
 from typing import Optional
 
 
+class OrderType(Enum):
+    """Order type enumeration."""
+    MARKET = "MKT"
+    LIMIT = "LMT"
+    STOP = "STP"
+    STOP_LIMIT = "STP LMT"
+
 class OrderSide(Enum):
     """Order side enumeration."""
     BUY = "BUY"
@@ -17,6 +24,11 @@ class LogLevel(Enum):
     WARNING = "WARNING"
     ERROR = "ERROR"
     SUCCESS = "SUCCESS"
+
+class OptRight(Enum):
+    """Option right types."""
+    CALL = "C"
+    PUT = "P"
 
 @dataclass
 class Account:
@@ -138,41 +150,27 @@ class Order:
 @dataclass
 class Opt:
     """Option contract data model."""
-    
+    local_symbol: str
     symbol: str
-    contract: object
-    close: float
-    bid: float
-    ask: float
-    volume: int
-    greeks: object
-
-    @property
-    def localSymbol(self) -> str:
-        """Local symbol of the option contract."""
-        return self.contract.localSymbol if hasattr(self.contract, 'localSymbol') else ""
-
-    @property
-    def strike(self) -> float:
-        """Strike price of the option."""
-        return self.contract.strike if hasattr(self.contract, 'strike') else 0.0
-    
-    @property
-    def expiration(self) -> str:
-        """Expiration date of the option."""
-        return self.contract.lastTradeDateOrContractMonth if hasattr(self.contract, 'lastTradeDateOrContractMonth') else ""
-    
-    @property
-    def right(self) -> str:
-        """Right type of the option (C/P)."""
-        return self.contract.right if hasattr(self.contract, 'right') else ""
+    strike: float
+    right: str
+    expiration: str
+    close: float = 0.0
+    bid: float = 0.0
+    ask: float = 0.0
+    volume: int = 0
+    delta: float = 0.0
+    gamma: float = 0.0
+    theta: float = 0.0
+    implied_volatility: float = 0.0
+    open_interest: float = 0
 
     @property
     def mid(self) -> float:
         """Mid-point between bid and ask."""
         if self.bid > 0 and self.ask > 0:
             return (self.bid + self.ask) / 2
-        return self.close
+        return 0.0
 
     @property
     def spread(self) -> float:
@@ -180,38 +178,6 @@ class Opt:
         if self.bid > 0 and self.ask > 0:
             return self.ask - self.bid
         return 0.0
-
-    @property
-    def implied_volatility(self) -> float:
-        """Implied volatility from greeks."""
-        if self.greeks and hasattr(self.greeks, 'impliedVol'):
-            return self.greeks.impliedVol
-        return 0.0
-
-    @property
-    def delta(self) -> float:
-        """Delta from greeks."""
-        if self.greeks and hasattr(self.greeks, 'delta'):
-            return self.greeks.delta
-        return 0.0
-
-    @property
-    def theta(self) -> float:
-        """Theta from greeks."""
-        if self.greeks and hasattr(self.greeks, 'theta'):
-            return self.greeks.theta
-        return 0.0
-    
-    @property
-    def gamma(self) -> float:
-        """Gamma from greeks."""
-        if self.greeks and hasattr(self.greeks, 'gamma'):
-            return self.greeks.gamma
-        return 0.0
-
-    @property
-    def open_interest(self) -> int:
-        pass
 
 @dataclass
 class LogMessage:

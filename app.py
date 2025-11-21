@@ -20,6 +20,7 @@ from textual import work
 
 from ib_config import IBConfig
 from ib_client import IBClient
+from opt_utils import best_opt
 from models import Account, Position, Order, OrderSide, LogMessage, LogLevel
 
 
@@ -69,7 +70,17 @@ class ConfirmOrderScreen(ModalScreen[bool]):
             yield Label("Submit this order?")
             with Horizontal(id="confirm_buttons"):
                 yield Button(f"BUY {self.right}", variant="success", id="confirm_yes")
-                yield Button(f"SELL {self.right}", variant="error", id="confirm_no", disabled=True)
+                yield Button(
+                    f"SELL {self.right}",
+                    variant="error",
+                    id="confirm_no",
+                    disabled=True,
+                )
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Convert symbol input to uppercase as user types."""
+        if event.input.id == "symbol":
+            event.input.value = event.input.value.upper()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "confirm_yes":
@@ -92,9 +103,9 @@ class TradingApp(App):
     CSS_PATH = "app.tcss"
     BINDINGS = [
         ("q", "quit", "Quit"),
+        ("r", "reconnect", "Reconnect"),
         ("c", "order_call", "CALL Option"),
         ("p", "order_put", "PUT Option"),
-        # ("r", "reconnect", "Reconnect"),
     ]
 
     def __init__(self):
@@ -149,7 +160,7 @@ class TradingApp(App):
 
     async def on_mount(self) -> None:
         """Initialize when app is mounted."""
-        self.title = "Trading TUI - Interactive Brokers"
+        self.title = "Options Trading Kit - IB"
         self.sub_title = f"Connected to {self.config.host}:{self.config.port}"
 
         # Auto-connect on startup
@@ -224,100 +235,42 @@ class TradingApp(App):
 
     @work(exclusive=True)
     async def handle_order_button(self, button_id: str):
-        """Handle buy/sell button press."""
-        symbol_input = self.query_one("#order_symbol", Input)
-        order_right = self.query_one("#order_right", Input)
-        quantity_input = self.query_one("#order_quantity", Input)
-        order_status = self.query_one("#order_status", Label)
-
-        symbol = symbol_input.value.strip().upper()
-        right = order_right.value.strip().upper()
-        quantity_str = quantity_input.value.strip()
-
-        # Validate inputs
-        if right not in ("C", "P"):
-            order_status.update("⚠️ Right must be 'C' (Call) or 'P' (Put)")
-            return
-        if not symbol:
-            order_status.update("⚠️ Please enter a symbol")
-            return
-
-        try:
-            quantity = int(quantity_str)
-            if quantity <= 0:
-                raise ValueError()
-        except (ValueError, TypeError):
-            order_status.update("⚠️ Please enter a valid positive quantity")
-            return
-
-        # Determine side
-        side = OrderSide.BUY if button_id == "buy_btn" else OrderSide.SELL
-
-        # Show confirmation dialog
-        confirmed = await self.push_screen_wait(
-            ConfirmOrderScreen(symbol, side, right, quantity)
-        )
-
-        if confirmed:
-            # Place order
-            order = await self.client.place_best_option_order(
-                symbol, side, right, quantity
-            )
-            if order:
-                order_status.update(f"✅ Order submitted: {order.order_id}")
-                # Clear inputs
-                symbol_input.value = ""
-                quantity_input.value = ""
-            else:
-                order_status.update("❌ Order failed")
-        else:
-            order_status.update("Order cancelled")
+        pass
 
     @work(exclusive=True)
     async def action_reconnect(self):
         """Reconnect to Interactive Brokers."""
         await self.client.disconnect()
-        await asyncio.sleep(1)
-        await self.connect_to_ib()
+        self.connect_to_ib()
 
     @work(exclusive=True)
     async def action_order_call(self):
         """Action to order a Call option."""
-
-        result = await self.push_screen_wait(ConfirmOrderScreen("CALL"))
-        confirmed, symbol = result
+        confirmed, symbol = await self.push_screen_wait(ConfirmOrderScreen("CALL"))
 
         if confirmed and symbol:
-            print(f"Call order confirmed for {symbol}")
-            # TODO: Place the actual order using self.client
-            # await self.client.place_best_option_order(symbol, OrderSide.BUY, "C", quantity)
-        else:
-            print("Call order cancelled")
+            chain = await self.client.get_opt_chain(
+                symbol, right="C", moneyness="OTM", num_options=15
+            )
+            # best_option = best_opt(chain)
+            # self.client.place_opt_order(best_option, action="BUY")
 
     @work(exclusive=True)
     async def action_order_put(self):
         """Action to order a Put option."""
-
-        result = await self.push_screen_wait(ConfirmOrderScreen("PUT"))
-        confirmed, symbol = result
+        confirmed, symbol = await self.push_screen_wait(ConfirmOrderScreen("PUT"))
 
         if confirmed and symbol:
-            print(f"Put order confirmed for {symbol}")
-            # TODO: Place the actual order using self.client
-            # await self.client.place_best_option_order(symbol, OrderSide.BUY, "P", quantity)
-        else:
-            print("Put order cancelled")
+            chain = await self.client.get_opt_chain(
+                symbol, right="P", moneyness="OTM", num_options=15
+            )
+            best_option = best_opt(chain)
+            self.client.place_opt_order(best_option, action="BUY")
 
     async def action_quit(self):
         """Quit the application."""
         await self.client.disconnect()
         self.exit()
-
-    def action_toggle_theme(self) -> None:
-        """An action to toggle theme."""
-        self.theme = (
-            "textual-dark" if self.theme == "textual-light" else "textual-light"
-        )
 
 
 if __name__ == "__main__":

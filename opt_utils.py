@@ -28,7 +28,7 @@ def normalize_in_range(value, min_value: float, max_value: float) -> float:
     return max(score, 0.0)
 
 
-def get_best_option(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
+def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
     """
     options: list of Opt, each with:
         right: "CALL" or "PUT"
