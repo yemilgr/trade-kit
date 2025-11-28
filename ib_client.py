@@ -6,6 +6,7 @@ from typing import Callable, Optional, List, Dict
 from ib_async import (
     IB,
     Stock,
+    Index,
     MarketOrder,
     LimitOrder,
     StopOrder,
@@ -20,6 +21,7 @@ from ib_async import (
 from ib_config import IBConfig
 from models import Account, Position, Quote, Order, Opt, OrderSide, LogMessage, LogLevel
 from opt_utils import best_opt
+
 
 class IBClient:
     """Wrapper for Interactive Brokers API using ib_async.
@@ -41,7 +43,8 @@ class IBClient:
         # Callbacks for UI updates
         self.on_log: Optional[Callable[[LogMessage], None]] = None
         self.on_account_update: Optional[Callable[[Account], None]] = None
-        self.on_positions_update: Optional[Callable[[List[Position]], None]] = None
+        self.on_positions_update: Optional[Callable[[
+            List[Position]], None]] = None
         self.on_quote_update: Optional[Callable[[Quote], None]] = None
         self.on_order_update: Optional[Callable[[Order], None]] = None
 
@@ -58,7 +61,8 @@ class IBClient:
             level: Log severity level.
             message: Log message content.
         """
-        log_msg = LogMessage(timestamp=datetime.now(), level=level, message=message)
+        log_msg = LogMessage(timestamp=datetime.now(),
+                             level=level, message=message)
         if self.on_log:
             self.on_log(log_msg)
 
@@ -114,7 +118,8 @@ class IBClient:
         try:
             # Request account summary
             account_values = self.ib.accountValues()
-            account_dict: Dict[str, str] = {av.tag: av.value for av in account_values}
+            account_dict: Dict[str, str] = {
+                av.tag: av.value for av in account_values}
             self.account = Account(
                 account_id=account_dict.get("AccountCode", ""),
                 net_liquidation=float(account_dict.get("NetLiquidation", "0")),
@@ -186,7 +191,8 @@ class IBClient:
             self._log(LogLevel.INFO, f"Subscribed to market data for {symbol}")
 
         except Exception as e:
-            self._log(LogLevel.ERROR, f"Failed to subscribe to {symbol}: {str(e)}")
+            self._log(LogLevel.ERROR,
+                      f"Failed to subscribe to {symbol}: {str(e)}")
 
     async def unsubscribe_market_data(self, symbol: str):
         """Unsubscribe from market data for a symbol.
@@ -205,20 +211,31 @@ class IBClient:
             self._log(LogLevel.INFO, f"Unsubscribed from {symbol}")
 
         except Exception as e:
-            self._log(LogLevel.ERROR, f"Failed to unsubscribe from {symbol}: {str(e)}")
+            self._log(LogLevel.ERROR,
+                      f"Failed to unsubscribe from {symbol}: {str(e)}")
 
     async def get_stock(self, symbol: str) -> Optional[Stock]:
         """Retrieve the Ticker object for a given stock symbol.
         Args:
             symbol: Stock symbol to get ticker for.
         """
-
-        if not self.connected:
-            self._log(LogLevel.ERROR, "Not connected to IB")
-            return None
-
         try:
             contract = Stock(symbol, "SMART", "USD")
+            await self.ib.qualifyContractsAsync(contract)
+            return contract
+        except Exception as e:
+            self._log(
+                LogLevel.ERROR, f"Failed to retrieve ticker for {symbol}: {str(e)}"
+            )
+            return None
+
+    async def get_index(self, symbol: str) -> Optional[Index]:
+        """Retrieve the Ticker object for a given index symbol.
+        Args:
+            symbol: Index symbol to get ticker for.
+        """
+        try:
+            contract = Index(symbol, "SMART", "USD")
             await self.ib.qualifyContractsAsync(contract)
             return contract
         except Exception as e:
@@ -350,7 +367,8 @@ class IBClient:
         # Get current stock price
         [stock_ticker] = await self.ib.reqTickersAsync(stock)
         ticker_current_price = stock_ticker.marketPrice()
-        self._log(LogLevel.INFO, f"Current price of {symbol}: {ticker_current_price}")
+        self._log(LogLevel.INFO,
+                  f"Current price of {symbol}: {ticker_current_price}")
 
         # Step 2: Get option chains
         chains = await self.ib.reqSecDefOptParamsAsync(
@@ -369,7 +387,8 @@ class IBClient:
         chain = next(
             c for c in chains if c.tradingClass == symbol and c.exchange == "SMART"
         )
-        self._log(LogLevel.INFO, f"Using option chain from exchange: {chain.exchange}")
+        self._log(LogLevel.INFO,
+                  f"Using option chain from exchange: {chain.exchange}")
 
         # Step 3: Select expiration (first available, usually nearest)
         expiration = sorted(chain.expirations)[0]
@@ -380,16 +399,20 @@ class IBClient:
 
         if moneyness == "OTM":
             if right == "C":  # Call
-                filtered_strikes = [s for s in all_strikes if s > ticker_current_price]
+                filtered_strikes = [
+                    s for s in all_strikes if s > ticker_current_price]
             else:  # Put
-                filtered_strikes = [s for s in all_strikes if s < ticker_current_price]
+                filtered_strikes = [
+                    s for s in all_strikes if s < ticker_current_price]
                 filtered_strikes.reverse()
         elif moneyness == "ITM":
             if right == "C":  # Call
-                filtered_strikes = [s for s in all_strikes if s < ticker_current_price]
+                filtered_strikes = [
+                    s for s in all_strikes if s < ticker_current_price]
                 filtered_strikes.reverse()
             else:  # Put
-                filtered_strikes = [s for s in all_strikes if s > ticker_current_price]
+                filtered_strikes = [
+                    s for s in all_strikes if s > ticker_current_price]
         elif moneyness == "ATM":
             filtered_strikes = sorted(
                 all_strikes, key=lambda x: abs(x - ticker_current_price)
@@ -418,8 +441,11 @@ class IBClient:
 
         # Step 6: Qualify the option contracts
         qualified_options = await self.ib.qualifyContractsAsync(*option_contracts)
-        qualified_options = [opt for opt in qualified_options if opt is not None]
-        self._log(LogLevel.INFO, f"Qualified {len(qualified_options)} option contracts.")
+        qualified_options = [
+            opt for opt in qualified_options if opt is not None]
+        self._log(
+            LogLevel.INFO, f"Qualified {len(qualified_options)} option contracts."
+        )
 
         # Step 7: Get market data for the options
         # option_tickers: List[Ticker] = await self.ib.reqTickersAsync(*qualified_options)
@@ -434,7 +460,7 @@ class IBClient:
                     regulatorySnapshot=False,
                 )
             )
-        
+
         # Wait a bit for greeks to populate
         await asyncio.sleep(2)
 
@@ -461,6 +487,9 @@ class IBClient:
                     theta=(
                         opt_ticker.modelGreeks.theta if opt_ticker.modelGreeks else 0.0
                     ),
+                    vega=(
+                        opt_ticker.modelGreeks.vega if opt_ticker.modelGreeks else 0.0
+                    ),
                     implied_volatility=(
                         opt_ticker.modelGreeks.impliedVol
                         if opt_ticker.modelGreeks
@@ -480,7 +509,11 @@ class IBClient:
         return option_list or []
 
     async def place_opt_order(
-        self, option_chain: List[Opt], action: str, quantity: int = 1, order_type: str = "LMT"
+        self,
+        option_chain: List[Opt],
+        action: str,
+        quantity: int = 1,
+        order_type: str = "LMT",
     ) -> List[Trade]:
         """Place a limit order for an option contract.
 
@@ -501,7 +534,10 @@ class IBClient:
             self._log(LogLevel.ERROR, "No suitable option found to place order")
             return []
 
-        self._log(LogLevel.INFO, f"Placing {order_type} order for {action} {quantity} for {option.local_symbol}")
+        self._log(
+            LogLevel.INFO,
+            f"Placing {order_type} order for {action} {quantity} for {option.local_symbol}",
+        )
 
         # 1- Create option contract from Opt object
         option_contract = Option(
@@ -514,7 +550,8 @@ class IBClient:
 
         # 2- Qualify the contract
         await self.ib.qualifyContractsAsync(option_contract)
-        self._log(LogLevel.INFO, f"Qualified option: {option_contract.localSymbol}")
+        self._log(LogLevel.INFO,
+                  f"Qualified option: {option_contract.localSymbol}")
 
         # 3- Create order
         limit_price = option.ask if action.upper() == "BUY" else option.bid
@@ -532,34 +569,37 @@ class IBClient:
         rev_action = "SELL" if action.upper() == "BUY" else "BUY"
 
         # Stop loss
-        sl_price = limit_price - round(
-            (limit_price * self.config.sl_percent() / 100), 2
-        )
-        stopLoss = StopOrder(
-            action=rev_action, totalQuantity=quantity, stopPrice=sl_price
-        )
-        stopLoss.orderId = self.ib.client.getReqId()
-        stopLoss.parentId = order.orderId
-        stopLoss.transmit = False
-        stopLoss.tif = "GTC"
+        if self.config.sl_percent():
+            sl_price = limit_price - round(
+                (limit_price * self.config.sl_percent() / 100), 2
+            )
+            stopLoss = StopOrder(
+                action=rev_action, totalQuantity=quantity, stopPrice=sl_price
+            )
+            stopLoss.orderId = self.ib.client.getReqId()
+            stopLoss.parentId = order.orderId
+            stopLoss.transmit = False
+            stopLoss.tif = "GTC"
 
-        # Take profit
-        tp_limit_price = limit_price + round(
-            (limit_price * self.config.tp_percent() / 100), 2
-        )
-        takeProfit = LimitOrder(
-            action=rev_action, totalQuantity=quantity, lmtPrice=tp_limit_price
-        )
-        takeProfit.orderId = self.ib.client.getReqId()
-        takeProfit.parentId = order.orderId
-        takeProfit.transmit = True  # Final order in the bracket
-        takeProfit.tif = "GTC"
+        if self.config.tp_percent():
+            # Take profit
+            tp_limit_price = limit_price + \
+                round((limit_price * self.config.tp_percent() / 100), 2)
+            takeProfit = LimitOrder(
+                action=rev_action, totalQuantity=quantity, lmtPrice=tp_limit_price)
+            takeProfit.orderId = self.ib.client.getReqId()
+            takeProfit.parentId = order.orderId
+            takeProfit.transmit = True  # Final order in the bracket
+            takeProfit.tif = "GTC"
 
         # 5- Place the orders bracket
         trades = []
-        trades.append(self.ib.placeOrder(contract=option_contract, order=order))
-        trades.append(self.ib.placeOrder(contract=option_contract, order=stopLoss))
-        trades.append(self.ib.placeOrder(contract=option_contract, order=takeProfit))
+        trades.append(self.ib.placeOrder(
+            contract=option_contract, order=order))
+        trades.append(self.ib.placeOrder(
+            contract=option_contract, order=stopLoss))
+        trades.append(self.ib.placeOrder(
+            contract=option_contract, order=takeProfit))
 
         # wait for orders to be processed
         await asyncio.sleep(2)
@@ -623,7 +663,8 @@ class IBClient:
                 self.on_quote_update(quote)
 
         except Exception as e:
-            self._log(LogLevel.ERROR, f"Error processing ticker update: {str(e)}")
+            self._log(LogLevel.ERROR,
+                      f"Error processing ticker update: {str(e)}")
 
     def _on_order_status(self, trade: Trade):
         """Callback for order status updates.
@@ -661,4 +702,5 @@ class IBClient:
                 self.on_order_update(order)
 
         except Exception as e:
-            self._log(LogLevel.ERROR, f"Error processing order status: {str(e)}")
+            self._log(LogLevel.ERROR,
+                      f"Error processing order status: {str(e)}")

@@ -50,28 +50,28 @@ class IBConfig:
         return self.port == 4002
 
     @classmethod
-    def sl_percent(cls) -> int:
+    def sl_percent(cls) -> int | None:
         """Load stop loss percentage from environment variables.
 
         Returns:
             float: Stop loss percentage.
         """
         try:
-            return int(os.getenv("SL_PERCENT", "15"))
+            return int(os.getenv("SL_PERCENT"))
         except ValueError:
-            raise ValueError("SL_PERCENT must be a valid integer")
+            return None
 
     @classmethod
-    def tp_percent(cls) -> int:
+    def tp_percent(cls) -> int | None:
         """Load take profit percentage from environment variables.
 
         Returns:
             float: Take profit percentage.
         """
         try:
-            return int(os.getenv("TP_PERCENT", "30"))
+            return int(os.getenv("TP_PERCENT"))
         except ValueError:
-            raise ValueError("TP_PERCENT must be a valid integer")
+            return None
 
     def __str__(self) -> str:
         """String representation of configuration."""

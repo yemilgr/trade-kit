@@ -48,7 +48,7 @@ class ConfirmOrderScreen(ModalScreen[bool]):
 
     BINDINGS = [
         ("escape", "dismiss_cancel", "Cancel"),
-        ("enter", "confirm_yes", "Confirm"),
+        Binding("enter", "confirm_yes", "Confirm", priority=True),
     ]
 
     def __init__(self, right: str):
@@ -58,16 +58,14 @@ class ConfirmOrderScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Container(id="confirm_dialog"):
-            yield Label(f"⚠️  {self.right} Order Confirmation", id="confirm_title")
+            yield Label(f"📈  {self.right} ORDER", id="confirm_title")
             yield Rule()
             yield Label("Symbol:")
-            yield Input(
-                id="symbol",
-                placeholder="e.g. AAPL",
-            )
+            yield Input(id="symbol", placeholder="e.g. AAPL")
+            # yield Label("Contracts:")
+            # yield Input(id="contracts", placeholder="e.g. 1", value="1")
             yield Label(f"Right: {self.right}")
             yield Rule()
-            yield Label("Submit this order?")
             with Horizontal(id="confirm_buttons"):
                 yield Button(f"BUY {self.right}", variant="success", id="confirm_yes")
                 yield Button(
@@ -97,6 +95,7 @@ class ConfirmOrderScreen(ModalScreen[bool]):
         # Capture the symbol from the input
         symbol_input = self.query_one("#symbol", Input)
         self.symbol = symbol_input.value.strip().upper()
+        # Return both confirmed status and symbol as tuple
         self.dismiss((True, self.symbol))
 
     def action_dismiss_cancel(self) -> None:
@@ -140,6 +139,7 @@ class TradingApp(App):
             # Account panel
             with Container(id="account_panel", classes="panel"):
                 yield Label("📊 Account Overview", id="account_title")
+                yield Rule()
                 yield Label("Not connected", id="account_info")
 
             # Positions panel
@@ -161,6 +161,7 @@ class TradingApp(App):
             # Logs panel at the bottom
             with ScrollableContainer(id="logs_panel", classes="panel"):
                 yield Label("📋 Activity Log", id="logs_title")
+                yield Rule()
                 yield Static("", id="logs_content")
 
         yield Footer()
@@ -256,7 +257,7 @@ class TradingApp(App):
 
         if confirmed and symbol:
             chain = await self.client.get_opt_chain(
-                symbol, right="C", moneyness="OTM", num_options=10
+                symbol, right="C", moneyness="OTM", num_options=15
             )
             await self.client.place_opt_order(option_chain=chain, action="BUY")
 
@@ -267,7 +268,7 @@ class TradingApp(App):
 
         if confirmed and symbol:
             chain = await self.client.get_opt_chain(
-                symbol, right="P", moneyness="OTM", num_options=10
+                symbol, right="P", moneyness="OTM", num_options=15
             )
             await self.client.place_opt_order(option_chain=chain, action="BUY")
 

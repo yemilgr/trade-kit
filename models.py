@@ -42,9 +42,9 @@ class Account:
     def __str__(self) -> str:
         """Formatted string representation."""
         return (
-            f"Account: {self.account_id}\n"
-            f"Cash: ${self.cash_balance:,.2f}\n"
-            f"Net Liq: ${self.net_liquidation:,.2f}\n"
+            f"Account: {self.account_id} | "
+            f"Cash: ${self.cash_balance:,.2f} | "
+            f"Net Liq: ${self.net_liquidation:,.2f} | "
             f"Buying Power: ${self.buying_power:,.2f}"
         )
 
@@ -162,6 +162,7 @@ class Opt:
     delta: float = 0.0
     gamma: float = 0.0
     theta: float = 0.0
+    vega: float = 0.0
     implied_volatility: float = 0.0
     open_interest: float = 0
 
