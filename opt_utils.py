@@ -3,12 +3,13 @@ from typing import List, Optional
 from statistics import mean, pstdev
 from math import inf
 
-MIN_VOLUME = 1000
-MIN_OI = 1000
-MAX_SPREAD_PCT = 0.10
-W_VOL = 0.4
-W_IV = 0.2
-W_GREEKS = 0.4
+MIN_VOLUME = 1000           # Minimum volume threshold
+MIN_OI = 1000               # Minimum open interest threshold
+MAX_SPREAD_PCT = 0.10       # 10% max spread
+
+W_VOL = 0.4                 # Weight for volume
+W_IV = 0.2                  # Weight for implied volatility
+W_GREEKS = 0.4              # Weight for Greeks
 
 
 def normalize_in_range(value, min_value: float, max_value: float) -> float:

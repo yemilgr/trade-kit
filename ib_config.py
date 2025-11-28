@@ -26,17 +26,17 @@ class IBConfig:
         Raises:
             ValueError: If required environment variables are missing or invalid.
         """
-        host = os.getenv("IB_HOST", "127.0.0.1")
+        host = os.getenv("OTK_IB_HOST", "127.0.0.1")
 
         try:
-            port = int(os.getenv("IB_PORT", 4002))
+            port = int(os.getenv("OTK_IB_PORT", 4002))
         except ValueError:
-            raise ValueError("IB_PORT must be a valid integer")
+            raise ValueError("OTK_IB_PORT must be a valid integer")
 
         try:
-            client_id = int(os.getenv("IB_CLIENT_ID", 1))
+            client_id = int(os.getenv("OTK_IB_CLIENT_ID", 1))
         except ValueError:
-            raise ValueError("IB_CLIENT_ID must be a valid integer")
+            raise ValueError("OTK_IB_CLIENT_ID must be a valid integer")
 
         return cls(host=host, port=port, client_id=client_id)
 
@@ -57,7 +57,7 @@ class IBConfig:
             float: Stop loss percentage.
         """
         try:
-            return int(os.getenv("SL_PERCENT"))
+            return int(os.getenv("OTK_SL_PERCENT"))
         except ValueError:
             return None
 
@@ -69,7 +69,7 @@ class IBConfig:
             float: Take profit percentage.
         """
         try:
-            return int(os.getenv("TP_PERCENT"))
+            return int(os.getenv("OTK_TP_PERCENT"))
         except ValueError:
             return None
 
@@ -81,7 +81,7 @@ class IBConfig:
             float: Budget percentage.
         """
         try:
-            return int(os.getenv("BUDGET_PERCENT"))
+            return int(os.getenv("OTK_BUDGET_PERCENT"))
         except ValueError:
             return None
 
