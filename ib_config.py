@@ -73,6 +73,18 @@ class IBConfig:
         except ValueError:
             return None
 
+    @classmethod
+    def budget_percent(cls) -> int | None:
+        """Load budget percentage from environment variables.
+
+        Returns:
+            float: Budget percentage.
+        """
+        try:
+            return int(os.getenv("BUDGET_PERCENT"))
+        except ValueError:
+            return None
+
     def __str__(self) -> str:
         """String representation of configuration."""
         mode = "PAPER" if self.is_paper_trading else "LIVE"

@@ -511,9 +511,10 @@ class IBClient:
     async def place_opt_order(
         self,
         option_chain: List[Opt],
-        action: str,
-        quantity: int = 1,
+        action: str,  # "BUY" or "SELL"
         order_type: str = "LMT",
+        quantity: Optional[int] = None,
+        budget: Optional[float] = None,
     ) -> List[Trade]:
         """Place a limit order for an option contract.
 
@@ -529,15 +530,10 @@ class IBClient:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return []
 
-        option = best_opt(option_chain)
+        option = best_opt(options=option_chain, budget=budget)
         if not option:
             self._log(LogLevel.ERROR, "No suitable option found to place order")
             return []
-
-        self._log(
-            LogLevel.INFO,
-            f"Placing {order_type} order for {action} {quantity} for {option.local_symbol}",
-        )
 
         # 1- Create option contract from Opt object
         option_contract = Option(
@@ -554,72 +550,72 @@ class IBClient:
                   f"Qualified option: {option_contract.localSymbol}")
 
         # 3- Create order
-        limit_price = option.ask if action.upper() == "BUY" else option.bid
-        order = (
-            MarketOrder(action=action, totalQuantity=quantity)
-            if order_type.upper() == "MKT"
-            else LimitOrder(action=action, totalQuantity=quantity, lmtPrice=limit_price)
+        lmt_price = option.ask if action.upper() == "BUY" else option.bid
+        quantity = quantity or (budget // (lmt_price * 100))
+
+        self._log(
+            LogLevel.INFO,
+            f"Placing {order_type} order: {action} {quantity} contracts on {option.local_symbol}",
         )
+
+        if order_type.upper() == "MKT":
+            order = MarketOrder(action=action, totalQuantity=quantity)
+        elif order_type.upper() == "LMT":
+            order = LimitOrder(
+                action=action, totalQuantity=quantity, lmtPrice=lmt_price)
+        else:
+            raise ValueError(f"Unsupported order type: {order_type}")
 
         order.orderId = self.ib.client.getReqId()
         order.transmit = False
         order.tif = "GTC"
 
         # 4- Create take profit and stop loss orders
-        rev_action = "SELL" if action.upper() == "BUY" else "BUY"
+        oposite_action = "SELL" if action.upper() == "BUY" else "BUY"
 
         # Stop loss
-        if self.config.sl_percent():
-            sl_price = limit_price - round(
-                (limit_price * self.config.sl_percent() / 100), 2
-            )
-            stopLoss = StopOrder(
-                action=rev_action, totalQuantity=quantity, stopPrice=sl_price
-            )
-            stopLoss.orderId = self.ib.client.getReqId()
-            stopLoss.parentId = order.orderId
-            stopLoss.transmit = False
-            stopLoss.tif = "GTC"
+        sl_price = lmt_price - \
+            round((lmt_price * self.config.sl_percent() / 100), 2)
+        stopLoss = StopOrder(action=oposite_action,
+                             totalQuantity=quantity, stopPrice=sl_price)
+        stopLoss.orderId = self.ib.client.getReqId()
+        stopLoss.parentId = order.orderId
+        stopLoss.transmit = False
+        stopLoss.tif = "GTC"
 
-        if self.config.tp_percent():
-            # Take profit
-            tp_limit_price = limit_price + \
-                round((limit_price * self.config.tp_percent() / 100), 2)
-            takeProfit = LimitOrder(
-                action=rev_action, totalQuantity=quantity, lmtPrice=tp_limit_price)
-            takeProfit.orderId = self.ib.client.getReqId()
-            takeProfit.parentId = order.orderId
-            takeProfit.transmit = True  # Final order in the bracket
-            takeProfit.tif = "GTC"
+        # Take profit
+        tp_limit_price = lmt_price + \
+            round((lmt_price * self.config.tp_percent() / 100), 2)
+        takeProfit = LimitOrder(
+            action=oposite_action, totalQuantity=quantity, lmtPrice=tp_limit_price)
+        takeProfit.orderId = self.ib.client.getReqId()
+        takeProfit.parentId = order.orderId
+        takeProfit.transmit = True  # Final order in the bracket
+        takeProfit.tif = "GTC"
 
         # 5- Place the orders bracket
         trades = []
-        trades.append(self.ib.placeOrder(
-            contract=option_contract, order=order))
-        trades.append(self.ib.placeOrder(
-            contract=option_contract, order=stopLoss))
-        trades.append(self.ib.placeOrder(
-            contract=option_contract, order=takeProfit))
+        trades.append(self.ib.placeOrder(contract=option_contract, order=order))
+        trades.append(self.ib.placeOrder(contract=option_contract, order=stopLoss))
+        trades.append(self.ib.placeOrder(contract=option_contract, order=takeProfit))
 
         # wait for orders to be processed
         await asyncio.sleep(2)
 
         self._log(
             LogLevel.INFO,
-            f"{order_type} [{trades[0].order.orderId}] : {action} {quantity} @ ${limit_price:.2f}",
+            f"{order_type} [{trades[0].order.orderId}] : {action} {quantity} @ ${lmt_price:.2f}",
         )
         self._log(
             LogLevel.INFO,
-            f" - TP [{trades[2].order.orderId}]: {rev_action} @ ${tp_limit_price:.2f}",
+            f" - TP [{trades[-1].order.orderId}]: {oposite_action} @ ${tp_limit_price:.2f}",
         )
         self._log(
-            LogLevel.INFO,
-            f" - SL [{trades[1].order.orderId}]: {rev_action} @ ${sl_price:.2f}",
-        )
+            LogLevel.INFO, f" - SL [{trades[1].order.orderId}]: {oposite_action} @ ${sl_price:.2f}",)
 
         return trades
 
-    ###
+    ### Events ###
 
     def _on_account_summary(self, value: AccountValue):
         """Callback for account summary updates."""

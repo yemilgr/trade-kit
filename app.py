@@ -198,7 +198,7 @@ class TradingApp(App):
 
         # Keep only last N messages
         if len(self.log_messages) > self.max_logs:
-            self.log_messages = self.log_messages[-self.max_logs :]
+            self.log_messages = self.log_messages[-self.max_logs:]
 
         # Update logs display
         logs_content = self.query_one("#logs_content", Static)
@@ -256,21 +256,27 @@ class TradingApp(App):
         confirmed, symbol = await self.push_screen_wait(ConfirmOrderScreen("CALL"))
 
         if confirmed and symbol:
+            budget = self.client.account.net_liquidation * \
+                (self.config.budget_percent() / 100)
             chain = await self.client.get_opt_chain(
                 symbol, right="C", moneyness="OTM", num_options=15
             )
-            await self.client.place_opt_order(option_chain=chain, action="BUY")
+            await self.client.place_opt_order(option_chain=chain, action="BUY", budget=budget)
 
     @work(exclusive=True)
     async def action_order_put(self):
         """Action to order a Put option."""
         confirmed, symbol = await self.push_screen_wait(ConfirmOrderScreen("PUT"))
+        budget = self.client.account.net_liquidation * \
+            (self.config.budget_percent() / 100)
 
         if confirmed and symbol:
+            budget = self.client.account.net_liquidation * \
+                (self.config.budget_percent() / 100)
             chain = await self.client.get_opt_chain(
                 symbol, right="P", moneyness="OTM", num_options=15
             )
-            await self.client.place_opt_order(option_chain=chain, action="BUY")
+            await self.client.place_opt_order(option_chain=chain, action="BUY", budget=budget)
 
     async def action_quit(self):
         """Quit the application."""
