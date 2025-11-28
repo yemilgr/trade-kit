@@ -65,9 +65,10 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
         return None
 
     # 2) Stats for normalization
-    max_vol   = max(op.volume for op in filtered)
+    max_vol = max(op.volume for op in filtered)
     max_gamma = max(abs(op.gamma) for op in filtered)
     max_theta = max(abs(op.theta) for op in filtered)
+    max_vega = max(abs(op.vega) for op in filtered)
 
     iv_values = [op.implied_volatility for op in filtered]
     iv_mean = mean(iv_values)
@@ -85,6 +86,7 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
         delta = op.delta
         gamma = op.gamma
         theta = op.theta
+        vega = op.vega
         opt_type = op.right
 
         # Volume score
@@ -97,7 +99,7 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
             iv_score = 0.0
 
         # Delta target range
-        if opt_type == "C":
+        if opt_type == "C":  # CALL
             delta_min, delta_max = 0.3, 0.6
         else:  # PUT
             delta_min, delta_max = -0.6, -0.3
@@ -118,7 +120,16 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
         if theta_score < 0:
             theta_score = 0.0
 
-        greeks_score = 0.5 * delta_score + 0.3 * gamma_score + 0.2 * theta_score
+        # Vega score: higher vega is better (more sensitivity to volatility)
+        if max_vega > 0:
+            vega_score = abs(vega) / max_vega
+        else:
+            vega_score = 0.0
+
+        greeks_score = (0.55 * delta_score)
+        + (0.3 * gamma_score)
+        + (0.1 * vega_score)
+        + (0.05 * theta_score)
 
         total_score = (
             W_VOL * vol_score +
