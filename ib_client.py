@@ -477,7 +477,9 @@ class IBClient:
                     close=opt_ticker.close,
                     bid=opt_ticker.bid,
                     ask=opt_ticker.ask,
-                    volume=opt_ticker.volume,
+                    volume=opt_ticker.volume or (
+                        opt_ticker.callVolume if right == "C" else opt_ticker.putVolume
+                    ),
                     delta=(
                         opt_ticker.modelGreeks.delta if opt_ticker.modelGreeks else 0.0
                     ),
@@ -491,14 +493,10 @@ class IBClient:
                         opt_ticker.modelGreeks.vega if opt_ticker.modelGreeks else 0.0
                     ),
                     implied_volatility=(
-                        opt_ticker.modelGreeks.impliedVol
-                        if opt_ticker.modelGreeks
-                        else 0.0
+                        opt_ticker.modelGreeks.impliedVol if opt_ticker.modelGreeks else opt_ticker.impliedVolatility or 0.0
                     ),
                     open_interest=(
-                        opt_ticker.callOpenInterest
-                        if right == "C"
-                        else opt_ticker.putOpenInterest
+                        opt_ticker.callOpenInterest if right == "C" else opt_ticker.putOpenInterest
                     ),
                 )
             )
