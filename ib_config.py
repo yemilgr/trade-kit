@@ -85,6 +85,15 @@ class IBConfig:
         except ValueError:
             return None
 
+    @classmethod
+    def log_level(cls) -> str:
+        """Load log level from environment variables.
+
+        Returns:
+            str: Log level string.
+        """
+        return os.getenv("OTK_LOG_LEVEL", "INFO").upper()
+
     def __str__(self) -> str:
         """String representation of configuration."""
         mode = "PAPER" if self.is_paper_trading else "LIVE"

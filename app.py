@@ -119,7 +119,7 @@ class TradingApp(App):
         self.config = IBConfig.from_env()
         self.client = IBClient(self.config)
         self.log_messages: list[LogMessage] = []
-        self.max_logs = 100
+        self.max_logs = 1000
 
         # Set up client callbacks
         self.client.on_log = self.on_log

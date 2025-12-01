@@ -19,7 +19,7 @@ from ib_async import (
 )
 
 from ib_config import IBConfig
-from models import Account, Position, Quote, Order, Opt, OrderSide, LogMessage, LogLevel
+from models import Account, Position, Quote, Order, Opt, OrderSide, LogMessage, LogLevel, LogLevelValue
 from opt_utils import best_opt
 
 
@@ -61,8 +61,14 @@ class IBClient:
             level: Log severity level.
             message: Log message content.
         """
-        log_msg = LogMessage(timestamp=datetime.now(),
-                             level=level, message=message)
+        app_level = LogLevelValue[self.config.log_level()]
+        log_level = LogLevelValue[level.name]
+
+        if log_level.value < app_level.value:
+            return        
+
+        log_msg = LogMessage(timestamp=datetime.now(), level=level, message=message)
+
         if self.on_log:
             self.on_log(log_msg)
 
@@ -82,7 +88,7 @@ class IBClient:
             )
             self.connected = True
             mode = "PAPER" if self.config.is_paper_trading else "LIVE"
-            self._log(LogLevel.SUCCESS, f"Connected to IB ({mode} mode)")
+            self._log(LogLevel.INFO, f"Connected to IB ({mode} mode)")
 
             self.ib.reqMarketDataType(1)  # 1 = Live (Real) Market Data
 
@@ -544,11 +550,12 @@ class IBClient:
 
         # 2- Qualify the contract
         await self.ib.qualifyContractsAsync(option_contract)
-        self._log(LogLevel.INFO,
-                  f"Qualified option: {option_contract.localSymbol}")
+        self._log(LogLevel.INFO, f"Qualified option: {option_contract.localSymbol}")
 
         # 3- Create order
         lmt_price = option.ask if action.upper() == "BUY" else option.bid
+
+        # Calculate quantity based on budget and limit price
         quantity = quantity or (budget // (lmt_price * 100))
 
         self._log(

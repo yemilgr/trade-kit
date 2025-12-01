@@ -23,7 +23,13 @@ class LogLevel(Enum):
     INFO = "INFO"
     WARNING = "WARNING"
     ERROR = "ERROR"
-    SUCCESS = "SUCCESS"
+
+class LogLevelValue(Enum):
+    """Log level numeric values for filtering."""
+    DEBUG = 10
+    INFO = 20
+    WARNING = 30
+    ERROR = 40
 
 class OptRight(Enum):
     """Option right types."""
