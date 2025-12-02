@@ -71,7 +71,7 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
     max_theta = max(abs(op.theta) for op in filtered)
     max_vega = max(abs(op.vega) for op in filtered)
 
-    iv_values = [op.implied_volatility for op in filtered]
+    iv_values = [op.implied_volatility for op in filtered if isinstance(op.implied_volatility, (int, float))]
     iv_mean = mean(iv_values)
     iv_std = pstdev(iv_values) if len(iv_values) > 1 else iv_mean * 0.1
     if iv_std == 0:
