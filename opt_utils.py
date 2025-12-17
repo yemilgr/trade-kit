@@ -7,9 +7,9 @@ MIN_VOLUME = 1000           # Minimum volume threshold
 MIN_OI = 1000               # Minimum open interest threshold
 MAX_SPREAD_PCT = 0.10       # 10% max spread
 
+W_GREEKS = 0.4              # Weight for Greeks
 W_VOL = 0.4                 # Weight for volume
 W_IV = 0.2                  # Weight for implied volatility
-W_GREEKS = 0.4              # Weight for Greeks
 
 
 def normalize_in_range(value, min_value: float, max_value: float) -> float:
@@ -66,10 +66,10 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
         return None
 
     # 2) Stats for normalization
-    max_vol = max(op.volume for op in filtered)
-    max_gamma = max(abs(op.gamma) for op in filtered)
-    max_theta = max(abs(op.theta) for op in filtered)
-    max_vega = max(abs(op.vega) for op in filtered)
+    max_vol = max(op.volume for op in filtered if isinstance(op.volume, (int, float)))
+    max_gamma = max(abs(op.gamma) for op in filtered if isinstance(op.gamma, (int, float)))
+    max_theta = max(abs(op.theta) for op in filtered if isinstance(op.theta, (int, float)))
+    max_vega = max(abs(op.vega) for op in filtered if isinstance(op.vega, (int, float)))
 
     iv_values = [op.implied_volatility for op in filtered if isinstance(op.implied_volatility, (int, float))]
     iv_mean = mean(iv_values)
@@ -105,32 +105,21 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
         else:  # PUT
             delta_min, delta_max = -0.6, -0.3
 
+        # Delta score
         delta_score = normalize_in_range(delta, delta_min, delta_max)
 
         # Gamma score
-        if max_gamma > 0:
-            gamma_score = abs(gamma) / max_gamma
-        else:
-            gamma_score = 0.0
+        gamma_score = abs(gamma) / max_gamma if max_gamma > 0 else 0.0
 
         # Theta score: less negative is better
-        if max_theta > 0:
-            theta_score = 1 - (abs(theta) / max_theta)
-        else:
-            theta_score = 1.0
+        theta_score = 1 - abs(theta) / max_theta if max_theta > 0 else 1.0
         if theta_score < 0:
             theta_score = 0.0
 
         # Vega score: higher vega is better (more sensitivity to volatility)
-        if max_vega > 0:
-            vega_score = abs(vega) / max_vega
-        else:
-            vega_score = 0.0
+        vega_score = abs(vega) / max_vega if max_vega > 0 else 0.0
 
-        greeks_score = (0.55 * delta_score)
-        + (0.3 * gamma_score)
-        + (0.1 * vega_score)
-        + (0.05 * theta_score)
+        greeks_score = (0.55 * delta_score) + (0.3 * gamma_score) + (0.1 * vega_score) + (0.05 * theta_score)
 
         total_score = (
             W_VOL * vol_score +

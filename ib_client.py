@@ -519,7 +519,7 @@ class IBClient:
         order_type: str = "LMT",
         quantity: Optional[int] = None,
         budget: Optional[float] = None,
-    ) -> List[Trade]:
+    ) -> Dict[str, Trade]:
         """Place a limit order for an option contract.
 
         Args:
@@ -532,12 +532,12 @@ class IBClient:
         """
         if not self.connected:
             self._log(LogLevel.ERROR, "Not connected to IB")
-            return []
+            return {}
 
         option = best_opt(options=option_chain, budget=budget)
         if not option:
             self._log(LogLevel.ERROR, "No suitable option found to place order")
-            return []
+            return {}
 
         # 1- Create option contract from Opt object
         option_contract = Option(
@@ -566,58 +566,53 @@ class IBClient:
         if order_type.upper() == "MKT":
             order = MarketOrder(action=action, totalQuantity=quantity)
         elif order_type.upper() == "LMT":
-            order = LimitOrder(
-                action=action, totalQuantity=quantity, lmtPrice=lmt_price)
+            order = LimitOrder(action=action, totalQuantity=quantity, lmtPrice=lmt_price)
         else:
             raise ValueError(f"Unsupported order type: {order_type}")
 
         order.orderId = self.ib.client.getReqId()
-        order.transmit = False
+        order.transmit = False if self.config.sl_percent() or self.config.tp_percent() else True
         order.tif = "GTC"
 
         # 4- Create take profit and stop loss orders
         oposite_action = "SELL" if action.upper() == "BUY" else "BUY"
 
         # Stop loss
-        sl_price = lmt_price - \
-            round((lmt_price * self.config.sl_percent() / 100), 2)
-        stopLoss = StopOrder(action=oposite_action,
-                             totalQuantity=quantity, stopPrice=sl_price)
-        stopLoss.orderId = self.ib.client.getReqId()
-        stopLoss.parentId = order.orderId
-        stopLoss.transmit = False
-        stopLoss.tif = "GTC"
+        if self.config.sl_percent():
+            sl_price = lmt_price - round((lmt_price * self.config.sl_percent() / 100), 2)
+            stopLoss = StopOrder(action=oposite_action, totalQuantity=quantity, stopPrice=sl_price)
+            stopLoss.orderId = self.ib.client.getReqId()
+            stopLoss.parentId = order.orderId
+            stopLoss.transmit = False if self.config.tp_percent() else True  # Transmit later if TP exists
+            stopLoss.tif = "GTC"
 
         # Take profit
-        tp_limit_price = lmt_price + \
-            round((lmt_price * self.config.tp_percent() / 100), 2)
-        takeProfit = LimitOrder(
-            action=oposite_action, totalQuantity=quantity, lmtPrice=tp_limit_price)
-        takeProfit.orderId = self.ib.client.getReqId()
-        takeProfit.parentId = order.orderId
-        takeProfit.transmit = True  # Final order in the bracket
-        takeProfit.tif = "GTC"
+        if self.config.tp_percent():
+            tp_limit_price = lmt_price + round((lmt_price * self.config.tp_percent() / 100), 2)
+            takeProfit = LimitOrder(action=oposite_action, totalQuantity=quantity, lmtPrice=tp_limit_price)
+            takeProfit.orderId = self.ib.client.getReqId()
+            takeProfit.parentId = order.orderId
+            takeProfit.transmit = True  # Final order in the bracket
+            takeProfit.tif = "GTC"
 
         # 5- Place the orders bracket
-        trades = []
-        trades.append(self.ib.placeOrder(contract=option_contract, order=order))
-        trades.append(self.ib.placeOrder(contract=option_contract, order=stopLoss))
-        trades.append(self.ib.placeOrder(contract=option_contract, order=takeProfit))
+        trades = {}
+        trades["main"] = self.ib.placeOrder(contract=option_contract, order=order)
+        if self.config.sl_percent():
+            trades["stop_loss"] = self.ib.placeOrder(contract=option_contract, order=stopLoss)
+        if self.config.tp_percent():
+            trades["take_profit"] = self.ib.placeOrder(contract=option_contract, order=takeProfit)
 
         # wait for orders to be processed
         await asyncio.sleep(2)
 
-        self._log(
-            LogLevel.INFO,
-            f"{order_type} [{trades[0].order.orderId}] : {action} {quantity} @ ${lmt_price:.2f}",
-        )
-        self._log(
-            LogLevel.INFO,
-            f" - TP [{trades[-1].order.orderId}]: {oposite_action} @ ${tp_limit_price:.2f}",
-        )
-        self._log(
-            LogLevel.INFO, f" - SL [{trades[1].order.orderId}]: {oposite_action} @ ${sl_price:.2f}",)
+        self._log(LogLevel.INFO, f"{order_type} [{trades['main'].order.orderId}] : {action} {quantity} @ ${lmt_price:.2f}")
 
+        if self.config.sl_percent():
+            self._log(LogLevel.INFO, f" - SL [{trades['stop_loss'].order.orderId}]: {oposite_action} @ ${sl_price:.2f}")
+        if self.config.tp_percent():
+            self._log(LogLevel.INFO, f" - TP [{trades['take_profit'].order.orderId}]: {oposite_action} @ ${tp_limit_price:.2f}")
+        
         return trades
 
     ### Events ###

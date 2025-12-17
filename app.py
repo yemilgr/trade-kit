@@ -256,27 +256,21 @@ class TradingApp(App):
         confirmed, symbol = await self.push_screen_wait(ConfirmOrderScreen("CALL"))
 
         if confirmed and symbol:
-            budget = self.client.account.net_liquidation * \
-                (self.config.budget_percent() / 100)
-            chain = await self.client.get_opt_chain(
-                symbol, right="C", moneyness="OTM", num_options=15
-            )
-            await self.client.place_opt_order(option_chain=chain, action="BUY", budget=budget)
+            order_type = self.config.order_type()
+            budget = self.client.account.net_liquidation * (self.config.budget_percent() / 100)
+            chain = await self.client.get_opt_chain(symbol, right="C", moneyness="OTM", num_options=15)
+            await self.client.place_opt_order(option_chain=chain, action="BUY", order_type=order_type, budget=budget)
 
     @work(exclusive=True)
     async def action_order_put(self):
         """Action to order a Put option."""
         confirmed, symbol = await self.push_screen_wait(ConfirmOrderScreen("PUT"))
-        budget = self.client.account.net_liquidation * \
-            (self.config.budget_percent() / 100)
 
         if confirmed and symbol:
-            budget = self.client.account.net_liquidation * \
-                (self.config.budget_percent() / 100)
-            chain = await self.client.get_opt_chain(
-                symbol, right="P", moneyness="OTM", num_options=15
-            )
-            await self.client.place_opt_order(option_chain=chain, action="BUY", budget=budget)
+            order_type = self.config.order_type()
+            budget = self.client.account.net_liquidation * (self.config.budget_percent() / 100)
+            chain = await self.client.get_opt_chain(symbol, right="P", moneyness="OTM", num_options=15)
+            await self.client.place_opt_order(option_chain=chain, action="BUY", order_type=order_type, budget=budget)
 
     async def action_quit(self):
         """Quit the application."""
