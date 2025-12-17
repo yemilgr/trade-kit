@@ -1,7 +1,7 @@
 from models import Opt
 from typing import List, Optional
 from statistics import mean, pstdev
-from math import inf
+from math import inf, isnan
 
 MIN_VOLUME = 1000           # Minimum volume threshold
 MIN_OI = 1000               # Minimum open interest threshold
@@ -71,7 +71,7 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
     max_theta = max(abs(op.theta) for op in filtered if isinstance(op.theta, (int, float)))
     max_vega = max(abs(op.vega) for op in filtered if isinstance(op.vega, (int, float)))
 
-    iv_values = [op.implied_volatility for op in filtered if isinstance(op.implied_volatility, (int, float))]
+    iv_values = [op.implied_volatility for op in filtered if isinstance(op.implied_volatility, float) and not isnan(op.implied_volatility)]
     iv_mean = mean(iv_values)
     iv_std = pstdev(iv_values) if len(iv_values) > 1 else iv_mean * 0.1
     if iv_std == 0:

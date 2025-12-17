@@ -571,7 +571,7 @@ class IBClient:
             raise ValueError(f"Unsupported order type: {order_type}")
 
         order.orderId = self.ib.client.getReqId()
-        order.transmit = False if self.config.sl_percent() or self.config.tp_percent() else True
+        order.transmit = False
         order.tif = "GTC"
 
         # 4- Create take profit and stop loss orders
@@ -594,6 +594,9 @@ class IBClient:
             takeProfit.parentId = order.orderId
             takeProfit.transmit = True  # Final order in the bracket
             takeProfit.tif = "GTC"
+
+        if not self.config.sl_percent() or not self.config.tp_percent():
+            order.transmit = True  # No bracket, transmit immediately
 
         # 5- Place the orders bracket
         trades = {}

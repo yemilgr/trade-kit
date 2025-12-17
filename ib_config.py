@@ -58,7 +58,7 @@ class IBConfig:
         """
         try:
             return int(os.getenv("SL_PERCENT"))
-        except ValueError:
+        except TypeError or ValueError:
             return None
 
     @classmethod
@@ -70,7 +70,7 @@ class IBConfig:
         """
         try:
             return int(os.getenv("TP_PERCENT"))
-        except ValueError:
+        except TypeError or ValueError:
             return None
 
     @classmethod
