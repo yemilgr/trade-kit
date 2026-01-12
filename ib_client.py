@@ -65,9 +65,10 @@ class IBClient:
         log_level = LogLevelValue[level.name]
 
         if log_level.value < app_level.value:
-            return        
+            return
 
-        log_msg = LogMessage(timestamp=datetime.now(), level=level, message=message)
+        log_msg = LogMessage(timestamp=datetime.now(),
+                             level=level, message=message)
 
         if self.on_log:
             self.on_log(log_msg)
@@ -125,12 +126,19 @@ class IBClient:
             # Request account summary
             account_values = self.ib.accountValues()
             account_dict: Dict[str, str] = {
-                av.tag: av.value for av in account_values}
+                av.tag: av.value for av in account_values
+            }
+            net_liquidation = next((v for v in account_values if v.tag == "NetLiquidationByCurrency" and v.currency == "BASE"), None).value
+            cash_balance = next((v for v in account_values if v.tag == "CashBalance" and v.currency == "BASE"), None).value
+
             self.account = Account(
                 account_id=account_dict.get("AccountCode", ""),
-                net_liquidation=float(account_dict.get("NetLiquidation", "0")),
-                cash_balance=float(account_dict.get("CashBalance", "0")),
+                # net_liquidation=float(account_dict.get("NetLiquidation", "0")),
+                # cash_balance=float(account_dict.get("CashBalance", "0")),
+                net_liquidation=float(net_liquidation),
+                cash_balance=float(cash_balance),
                 buying_power=float(account_dict.get("BuyingPower", "0")),
+                currency=account_dict.get("Currency", "USD"),
             )
 
             if self.on_account_update:
@@ -550,7 +558,8 @@ class IBClient:
 
         # 2- Qualify the contract
         await self.ib.qualifyContractsAsync(option_contract)
-        self._log(LogLevel.INFO, f"Qualified option: {option_contract.localSymbol}")
+        self._log(LogLevel.INFO,
+                  f"Qualified option: {option_contract.localSymbol}")
 
         # 3- Create order
         lmt_price = option.ask if action.upper() == "BUY" else option.bid
@@ -566,7 +575,8 @@ class IBClient:
         if order_type.upper() == "MKT":
             order = MarketOrder(action=action, totalQuantity=quantity)
         elif order_type.upper() == "LMT":
-            order = LimitOrder(action=action, totalQuantity=quantity, lmtPrice=lmt_price)
+            order = LimitOrder(
+                action=action, totalQuantity=quantity, lmtPrice=lmt_price)
         else:
             raise ValueError(f"Unsupported order type: {order_type}")
 
@@ -579,17 +589,22 @@ class IBClient:
 
         # Stop loss
         if self.config.sl_percent():
-            sl_price = lmt_price - round((lmt_price * self.config.sl_percent() / 100), 2)
-            stopLoss = StopOrder(action=oposite_action, totalQuantity=quantity, stopPrice=sl_price)
+            sl_price = lmt_price - \
+                round((lmt_price * self.config.sl_percent() / 100), 2)
+            stopLoss = StopOrder(action=oposite_action,
+                                 totalQuantity=quantity, stopPrice=sl_price)
             stopLoss.orderId = self.ib.client.getReqId()
             stopLoss.parentId = order.orderId
-            stopLoss.transmit = False if self.config.tp_percent() else True  # Transmit later if TP exists
+            stopLoss.transmit = False if self.config.tp_percent(
+            ) else True  # Transmit later if TP exists
             stopLoss.tif = "GTC"
 
         # Take profit
         if self.config.tp_percent():
-            tp_limit_price = lmt_price + round((lmt_price * self.config.tp_percent() / 100), 2)
-            takeProfit = LimitOrder(action=oposite_action, totalQuantity=quantity, lmtPrice=tp_limit_price)
+            tp_limit_price = lmt_price + \
+                round((lmt_price * self.config.tp_percent() / 100), 2)
+            takeProfit = LimitOrder(
+                action=oposite_action, totalQuantity=quantity, lmtPrice=tp_limit_price)
             takeProfit.orderId = self.ib.client.getReqId()
             takeProfit.parentId = order.orderId
             takeProfit.transmit = True  # Final order in the bracket
@@ -600,22 +615,28 @@ class IBClient:
 
         # 5- Place the orders bracket
         trades = {}
-        trades["main"] = self.ib.placeOrder(contract=option_contract, order=order)
+        trades["main"] = self.ib.placeOrder(
+            contract=option_contract, order=order)
         if self.config.sl_percent():
-            trades["stop_loss"] = self.ib.placeOrder(contract=option_contract, order=stopLoss)
+            trades["stop_loss"] = self.ib.placeOrder(
+                contract=option_contract, order=stopLoss)
         if self.config.tp_percent():
-            trades["take_profit"] = self.ib.placeOrder(contract=option_contract, order=takeProfit)
+            trades["take_profit"] = self.ib.placeOrder(
+                contract=option_contract, order=takeProfit)
 
         # wait for orders to be processed
         await asyncio.sleep(2)
 
-        self._log(LogLevel.INFO, f"{order_type} [{trades['main'].order.orderId}] : {action} {quantity} @ ${lmt_price:.2f}")
+        self._log(
+            LogLevel.INFO, f"{order_type} [{trades['main'].order.orderId}] : {action} {quantity} @ ${lmt_price:.2f}")
 
         if self.config.sl_percent():
-            self._log(LogLevel.INFO, f" - SL [{trades['stop_loss'].order.orderId}]: {oposite_action} @ ${sl_price:.2f}")
+            self._log(
+                LogLevel.INFO, f" - SL [{trades['stop_loss'].order.orderId}]: {oposite_action} @ ${sl_price:.2f}")
         if self.config.tp_percent():
-            self._log(LogLevel.INFO, f" - TP [{trades['take_profit'].order.orderId}]: {oposite_action} @ ${tp_limit_price:.2f}")
-        
+            self._log(
+                LogLevel.INFO, f" - TP [{trades['take_profit'].order.orderId}]: {oposite_action} @ ${tp_limit_price:.2f}")
+
         return trades
 
     ### Events ###

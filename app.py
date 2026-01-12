@@ -23,7 +23,7 @@ from ib_client import IBClient
 from models import Account, Position, Order, OrderSide, LogMessage, LogLevel
 
 
-class ConfirmOrderScreen(ModalScreen[bool]):
+class ConfirmOptionOrderScreen(ModalScreen[bool]):
     """Modal dialog for order confirmation."""
 
     DEFAULT_CSS = """
@@ -103,6 +103,90 @@ class ConfirmOrderScreen(ModalScreen[bool]):
         self.dismiss((False, ""))
 
 
+class ConfirmStockOrderScreen(ModalScreen[bool]):
+    """Modal dialog for stock order confirmation."""
+
+    DEFAULT_CSS = """
+    ConfirmStockOrderScreen {
+        align: center middle;
+    }
+    
+    #confirm_stock_dialog {
+        width: 40%;
+        height: auto;
+        border: thick $background 80%;
+        background: $surface;
+        padding: 2;
+    }
+    
+    #confirm_stock_buttons {
+        width: 100%;
+        height: auto;
+        align: center middle;
+    }
+    """
+
+    BINDINGS = [
+        ("escape", "dismiss_cancel", "Cancel"),
+        Binding("enter", "confirm_order", "Confirm", priority=True),
+    ]
+
+    def __init__(self, side: str):
+        super().__init__()
+        self.side = side  # "BUY" or "SELL"
+        self.symbol = ""
+        self.quantity = 0
+
+    def compose(self) -> ComposeResult:
+        with Container(id="confirm_stock_dialog"):
+            yield Label(f"📊 {self.side} STOCK SHARES", id="confirm_stock_title")
+            yield Rule()
+            yield Label("Symbol:")
+            yield Input(id="stock_symbol", placeholder="e.g. AAPL")
+            yield Label("Quantity:")
+            yield Input(id="stock_quantity", placeholder="e.g. 100", value="100")
+            yield Rule()
+            with Horizontal(id="confirm_stock_buttons"):
+                variant = "success" if self.side == "BUY" else "error"
+                yield Button(f"{self.side} Shares", variant=variant, id="confirm_stock_yes")
+                yield Button("Cancel", id="confirm_stock_no")
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Convert symbol input to uppercase as user types."""
+        if event.input.id == "stock_symbol":
+            event.input.value = event.input.value.upper()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "confirm_stock_yes":
+            self._capture_and_dismiss(True)
+        else:
+            self.dismiss((False, "", 0))
+
+    def action_confirm_order(self) -> None:
+        """Confirm the order when Enter is pressed."""
+        self._capture_and_dismiss(True)
+
+    def action_dismiss_cancel(self) -> None:
+        """Dismiss the modal with False (cancel) when Esc is pressed."""
+        self.dismiss((False, "", 0))
+
+    def _capture_and_dismiss(self, confirmed: bool):
+        """Capture input values and dismiss with result."""
+        if confirmed:
+            symbol_input = self.query_one("#stock_symbol", Input)
+            quantity_input = self.query_one("#stock_quantity", Input)
+            
+            self.symbol = symbol_input.value.strip().upper()
+            try:
+                self.quantity = int(quantity_input.value.strip())
+            except ValueError:
+                self.quantity = 0
+            
+            self.dismiss((True, self.symbol, self.quantity))
+        else:
+            self.dismiss((False, "", 0))
+
+
 class TradingApp(App):
     """Main trading TUI application."""
 
@@ -112,6 +196,8 @@ class TradingApp(App):
         ("r", "reconnect", "Reconnect"),
         ("c", "order_call", "CALL Option"),
         ("p", "order_put", "PUT Option"),
+        ("b", "buy_stock", "Buy Stock"),
+        ("s", "sell_stock", "Sell Stock"),
         ("l", "clear_logs", "Clear Logs"),
     ]
 
@@ -261,24 +347,40 @@ class TradingApp(App):
     @work(exclusive=True)
     async def action_order_call(self):
         """Action to order a Call option."""
-        confirmed, symbol = await self.push_screen_wait(ConfirmOrderScreen("CALL"))
+        confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen("CALL"))
 
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = self.client.account.net_liquidation * (self.config.budget_percent() / 100)
+            budget = self.client.account.cash_balance * (self.config.budget_percent() / 100)
             chain = await self.client.get_opt_chain(symbol, right="C", moneyness="OTM", num_options=15)
             await self.client.place_opt_order(option_chain=chain, action="BUY", order_type=order_type, budget=budget)
 
     @work(exclusive=True)
     async def action_order_put(self):
         """Action to order a Put option."""
-        confirmed, symbol = await self.push_screen_wait(ConfirmOrderScreen("PUT"))
+        confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen("PUT"))
 
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = self.client.account.net_liquidation * (self.config.budget_percent() / 100)
+            budget = self.client.account.cash_balance * (self.config.budget_percent() / 100)
             chain = await self.client.get_opt_chain(symbol, right="P", moneyness="OTM", num_options=15)
             await self.client.place_opt_order(option_chain=chain, action="BUY", order_type=order_type, budget=budget)
+
+    @work(exclusive=True)
+    async def action_buy_stock(self):
+        """Action to buy stock shares."""
+        confirmed, symbol, quantity = await self.push_screen_wait(ConfirmStockOrderScreen("BUY"))
+
+        if confirmed and symbol and quantity > 0:
+            await self.client.place_order(symbol=symbol, side=OrderSide.BUY, quantity=quantity)
+
+    @work(exclusive=True)
+    async def action_sell_stock(self):
+        """Action to sell stock shares."""
+        confirmed, symbol, quantity = await self.push_screen_wait(ConfirmStockOrderScreen("SELL"))
+
+        if confirmed and symbol and quantity > 0:
+            await self.client.place_order(symbol=symbol, side=OrderSide.SELL, quantity=quantity)
 
     async def action_quit(self):
         """Quit the application."""
