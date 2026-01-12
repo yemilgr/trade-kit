@@ -112,6 +112,7 @@ class TradingApp(App):
         ("r", "reconnect", "Reconnect"),
         ("c", "order_call", "CALL Option"),
         ("p", "order_put", "PUT Option"),
+        ("l", "clear_logs", "Clear Logs"),
     ]
 
     def __init__(self):
@@ -133,12 +134,13 @@ class TradingApp(App):
 
         with Container(id="main_container"):
             # Connection panel
-            with Container(id="connection_panel", classes="panel"):
-                yield Label("Connection Status: ", id="connection_status")
+            # with Container(id="connection_panel", classes="panel"):
+            #     yield Label("Connection Status: ", id="connection_status")
 
             # Account panel
             with Container(id="account_panel", classes="panel"):
-                yield Label("📊 Account Overview", id="account_title")
+                # yield Label("📊 Account Overview", id="account_title")
+                yield Label("Connection Status: ", id="connection_status")
                 yield Rule()
                 yield Label("Not connected", id="account_info")
 
@@ -249,6 +251,12 @@ class TradingApp(App):
         """Reconnect to Interactive Brokers."""
         await self.client.disconnect()
         self.connect_to_ib()
+
+    def action_clear_logs(self):
+        """Clear the activity logs."""
+        self.log_messages.clear()
+        logs_content = self.query_one("#logs_content", Static)
+        logs_content.update("")
 
     @work(exclusive=True)
     async def action_order_call(self):
