@@ -8,8 +8,8 @@ from dotenv import load_dotenv
 # Load environment variables from .env file
 # load_dotenv()
 
-MIN_VOLUME = 1000           # Minimum volume threshold
-MIN_OI = 1000               # Minimum open interest threshold
+MIN_VOLUME = 500           # Minimum volume threshold
+MIN_OI = 500               # Minimum open interest threshold
 MAX_SPREAD_PCT = 0.10       # 10% max spread
 
 W_GREEKS = 0.4              # Weight for Greeks

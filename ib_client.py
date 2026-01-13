@@ -43,8 +43,7 @@ class IBClient:
         # Callbacks for UI updates
         self.on_log: Optional[Callable[[LogMessage], None]] = None
         self.on_account_update: Optional[Callable[[Account], None]] = None
-        self.on_positions_update: Optional[Callable[[
-            List[Position]], None]] = None
+        self.on_positions_update: Optional[Callable[[List[Position]], None]] = None
         self.on_quote_update: Optional[Callable[[Quote], None]] = None
         self.on_order_update: Optional[Callable[[Order], None]] = None
 

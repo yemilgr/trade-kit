@@ -25,13 +25,28 @@ Screen {
   background: $surface;
 }
 
-#positions_panel {
+#middle_section {
   width: 100%;
+  height: 1fr;
+}
+
+#positions_panel {
+  width: 50%;
   height: 1fr;
   background: $surface;
 }
 
 #positions_table {
+  height: 1fr;
+}
+
+#orders_panel {
+  width: 50%;
+  height: 1fr;
+  background: $surface;
+}
+
+#orders_table {
   height: 1fr;
 }
 

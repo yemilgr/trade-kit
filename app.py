@@ -27,7 +27,7 @@ class ConfirmOptionOrderScreen(ModalScreen[bool]):
     """Modal dialog for order confirmation."""
 
     DEFAULT_CSS = """
-    ConfirmOrderScreen {
+    ConfirmOptionOrderScreen {
         align: center middle;
     }
     
@@ -230,21 +230,37 @@ class TradingApp(App):
                 yield Rule()
                 yield Label("Not connected", id="account_info")
 
-            # Positions panel
-            with Container(id="positions_panel", classes="panel"):
-                yield Label("📈 Positions", id="positions_title")
-                yield Rule()
-                table = DataTable(id="positions_table")
-                table.add_columns(
-                    "Symbol",
-                    "Qty",
-                    "Avg Cost",
-                    "Mkt Price",
-                    "Mkt Value",
-                    "P&L",
-                    "P&L %",
-                )
-                yield table
+            # Horizontal layout for positions and orders
+            with Horizontal(id="middle_section"):
+                # Positions panel
+                with Container(id="positions_panel", classes="panel"):
+                    yield Label("📈 Positions", id="positions_title")
+                    yield Rule()
+                    table = DataTable(id="positions_table")
+                    table.add_columns(
+                        "Symbol",
+                        "Qty",
+                        "Avg Cost",
+                        "Mkt Price",
+                        "Mkt Value",
+                        "P&L",
+                        "P&L %",
+                    )
+                    yield table
+
+                # Orders/Watchlist panel
+                with Container(id="orders_panel", classes="panel"):
+                    yield Label("📋 Active Orders", id="orders_title")
+                    yield Rule()
+                    orders_table = DataTable(id="orders_table")
+                    orders_table.add_columns(
+                        "Time",
+                        "Symbol",
+                        "Side",
+                        "Qty",
+                        "Status",
+                    )
+                    yield orders_table
 
             # Logs panel at the bottom
             with ScrollableContainer(id="logs_panel", classes="panel"):
@@ -352,7 +368,7 @@ class TradingApp(App):
         if confirmed and symbol:
             order_type = self.config.order_type()
             budget = self.client.account.cash_balance * (self.config.budget_percent() / 100)
-            chain = await self.client.get_opt_chain(symbol, right="C", moneyness="OTM", num_options=15)
+            chain = await self.client.get_opt_chain(symbol, right="C", moneyness="OTM", num_options=25)
             await self.client.place_opt_order(option_chain=chain, action="BUY", order_type=order_type, budget=budget)
 
     @work(exclusive=True)
@@ -363,7 +379,7 @@ class TradingApp(App):
         if confirmed and symbol:
             order_type = self.config.order_type()
             budget = self.client.account.cash_balance * (self.config.budget_percent() / 100)
-            chain = await self.client.get_opt_chain(symbol, right="P", moneyness="OTM", num_options=15)
+            chain = await self.client.get_opt_chain(symbol, right="P", moneyness="OTM", num_options=25)
             await self.client.place_opt_order(option_chain=chain, action="BUY", order_type=order_type, budget=budget)
 
     @work(exclusive=True)
