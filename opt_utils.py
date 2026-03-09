@@ -1,20 +1,18 @@
-import os
 from models import Opt
 from typing import List, Optional
 from statistics import mean, pstdev
 from math import inf, isnan
-from dotenv import load_dotenv
 
 # Load environment variables from .env file
 # load_dotenv()
 
-MIN_VOLUME = 500           # Minimum volume threshold
-MIN_OI = 500               # Minimum open interest threshold
-MAX_SPREAD_PCT = 0.10       # 10% max spread
+MIN_VOLUME = 500  # Minimum volume threshold
+MIN_OI = 500  # Minimum open interest threshold
+MAX_SPREAD_PCT = 0.10  # 10% max spread
 
-W_GREEKS = 0.4              # Weight for Greeks
-W_VOL = 0.4                 # Weight for volume
-W_IV = 0.2                  # Weight for implied volatility
+W_GREEKS = 0.4  # Weight for Greeks
+W_VOL = 0.4  # Weight for volume
+W_IV = 0.2  # Weight for implied volatility
 
 
 def normalize_in_range(value, min_value: float, max_value: float) -> float:
@@ -71,17 +69,20 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
         return None
 
     # 2) Stats for normalization
-    max_vol = max(op.volume for op in filtered if isinstance(
-        op.volume, (int, float)))
-    max_gamma = max(abs(op.gamma)
-                    for op in filtered if isinstance(op.gamma, (int, float)))
-    max_theta = max(abs(op.theta)
-                    for op in filtered if isinstance(op.theta, (int, float)))
-    max_vega = max(abs(op.vega)
-                   for op in filtered if isinstance(op.vega, (int, float)))
+    max_vol = max(op.volume for op in filtered if isinstance(op.volume, (int, float)))
+    max_gamma = max(
+        abs(op.gamma) for op in filtered if isinstance(op.gamma, (int, float))
+    )
+    max_theta = max(
+        abs(op.theta) for op in filtered if isinstance(op.theta, (int, float))
+    )
+    max_vega = max(abs(op.vega) for op in filtered if isinstance(op.vega, (int, float)))
 
-    iv_values = [op.implied_volatility for op in filtered if isinstance(
-        op.implied_volatility, float) and not isnan(op.implied_volatility)]
+    iv_values = [
+        op.implied_volatility
+        for op in filtered
+        if isinstance(op.implied_volatility, float) and not isnan(op.implied_volatility)
+    ]
     iv_mean = mean(iv_values)
     iv_std = pstdev(iv_values) if len(iv_values) > 1 else iv_mean * 0.1
     if iv_std == 0:
@@ -129,14 +130,14 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
         # Vega score: higher vega is better (more sensitivity to volatility)
         vega_score = abs(vega) / max_vega if max_vega > 0 else 0.0
 
-        greeks_score = (0.55 * delta_score) + (0.3 * gamma_score) + \
-            (0.1 * vega_score) + (0.05 * theta_score)
-
-        total_score = (
-            W_VOL * vol_score +
-            W_IV * iv_score +
-            W_GREEKS * greeks_score
+        greeks_score = (
+            (0.55 * delta_score)
+            + (0.3 * gamma_score)
+            + (0.1 * vega_score)
+            + (0.05 * theta_score)
         )
+
+        total_score = W_VOL * vol_score + W_IV * iv_score + W_GREEKS * greeks_score
 
         if total_score > best_score:
             best_score = total_score

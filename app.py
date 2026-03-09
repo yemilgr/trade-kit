@@ -1,6 +1,5 @@
 """Main Textual TUI application for Interactive Brokers trading."""
 
-import asyncio
 from datetime import datetime
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical, ScrollableContainer
@@ -148,7 +147,9 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
             yield Rule()
             with Horizontal(id="confirm_stock_buttons"):
                 variant = "success" if self.side == "BUY" else "error"
-                yield Button(f"{self.side} Shares", variant=variant, id="confirm_stock_yes")
+                yield Button(
+                    f"{self.side} Shares", variant=variant, id="confirm_stock_yes"
+                )
                 yield Button("Cancel", id="confirm_stock_no")
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -175,13 +176,13 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
         if confirmed:
             symbol_input = self.query_one("#stock_symbol", Input)
             quantity_input = self.query_one("#stock_quantity", Input)
-            
+
             self.symbol = symbol_input.value.strip().upper()
             try:
                 self.quantity = int(quantity_input.value.strip())
             except ValueError:
                 self.quantity = 0
-            
+
             self.dismiss((True, self.symbol, self.quantity))
         else:
             self.dismiss((False, "", 0))
@@ -196,8 +197,8 @@ class TradingApp(App):
         ("r", "reconnect", "Reconnect"),
         ("c", "order_call", "CALL Option"),
         ("p", "order_put", "PUT Option"),
-        ("b", "buy_stock", "Buy Stock"),
-        ("s", "sell_stock", "Sell Stock"),
+        # ("b", "buy_stock", "Buy Stock"),
+        # ("s", "sell_stock", "Sell Stock"),
         ("l", "clear_logs", "Clear Logs"),
     ]
 
@@ -219,10 +220,6 @@ class TradingApp(App):
         yield Header()
 
         with Container(id="main_container"):
-            # Connection panel
-            # with Container(id="connection_panel", classes="panel"):
-            #     yield Label("Connection Status: ", id="connection_status")
-
             # Account panel
             with Container(id="account_panel", classes="panel"):
                 # yield Label("📊 Account Overview", id="account_title")
@@ -249,18 +246,18 @@ class TradingApp(App):
                     yield table
 
                 # Orders/Watchlist panel
-                with Container(id="orders_panel", classes="panel"):
-                    yield Label("📋 Active Orders", id="orders_title")
+                with Container(id="watchlist_panel", classes="panel"):
+                    yield Label("📋 Watchlist", id="watchlist_title")
                     yield Rule()
-                    orders_table = DataTable(id="orders_table")
-                    orders_table.add_columns(
+                    watchlist_table = DataTable(id="watchlist_table")
+                    watchlist_table.add_columns(
                         "Time",
                         "Symbol",
                         "Side",
                         "Qty",
                         "Status",
                     )
-                    yield orders_table
+                    yield watchlist_table
 
             # Logs panel at the bottom
             with ScrollableContainer(id="logs_panel", classes="panel"):
@@ -272,7 +269,7 @@ class TradingApp(App):
 
     async def on_mount(self) -> None:
         """Initialize when app is mounted."""
-        self.title = "Options Trading Kit - IB"
+        self.title = "Trading Kit - IB"
         self.sub_title = f"Connected to {self.config.host}:{self.config.port}"
 
         # Auto-connect on startup
@@ -302,7 +299,7 @@ class TradingApp(App):
 
         # Keep only last N messages
         if len(self.log_messages) > self.max_logs:
-            self.log_messages = self.log_messages[-self.max_logs:]
+            self.log_messages = self.log_messages[-self.max_logs :]
 
         # Update logs display
         logs_content = self.query_one("#logs_content", Static)
@@ -363,13 +360,21 @@ class TradingApp(App):
     @work(exclusive=True)
     async def action_order_call(self):
         """Action to order a Call option."""
-        confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen("CALL"))
+        confirmed, symbol = await self.push_screen_wait(
+            ConfirmOptionOrderScreen("CALL")
+        )
 
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = self.client.account.cash_balance * (self.config.budget_percent() / 100)
-            chain = await self.client.get_opt_chain(symbol, right="C", moneyness="OTM", num_options=25)
-            await self.client.place_opt_order(option_chain=chain, action="BUY", order_type=order_type, budget=budget)
+            budget = self.client.account.cash_balance * (
+                self.config.budget_percent() / 100
+            )
+            chain = await self.client.get_opt_chain(
+                symbol, right="C", moneyness="OTM", num_options=25
+            )
+            await self.client.place_opt_order(
+                option_chain=chain, action="BUY", order_type=order_type, budget=budget
+            )
 
     @work(exclusive=True)
     async def action_order_put(self):
@@ -378,25 +383,39 @@ class TradingApp(App):
 
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = self.client.account.cash_balance * (self.config.budget_percent() / 100)
-            chain = await self.client.get_opt_chain(symbol, right="P", moneyness="OTM", num_options=25)
-            await self.client.place_opt_order(option_chain=chain, action="BUY", order_type=order_type, budget=budget)
+            budget = self.client.account.cash_balance * (
+                self.config.budget_percent() / 100
+            )
+            chain = await self.client.get_opt_chain(
+                symbol, right="P", moneyness="OTM", num_options=25
+            )
+            await self.client.place_opt_order(
+                option_chain=chain, action="BUY", order_type=order_type, budget=budget
+            )
 
     @work(exclusive=True)
     async def action_buy_stock(self):
         """Action to buy stock shares."""
-        confirmed, symbol, quantity = await self.push_screen_wait(ConfirmStockOrderScreen("BUY"))
+        confirmed, symbol, quantity = await self.push_screen_wait(
+            ConfirmStockOrderScreen("BUY")
+        )
 
         if confirmed and symbol and quantity > 0:
-            await self.client.place_order(symbol=symbol, side=OrderSide.BUY, quantity=quantity)
+            await self.client.place_order(
+                symbol=symbol, side=OrderSide.BUY, quantity=quantity
+            )
 
     @work(exclusive=True)
     async def action_sell_stock(self):
         """Action to sell stock shares."""
-        confirmed, symbol, quantity = await self.push_screen_wait(ConfirmStockOrderScreen("SELL"))
+        confirmed, symbol, quantity = await self.push_screen_wait(
+            ConfirmStockOrderScreen("SELL")
+        )
 
         if confirmed and symbol and quantity > 0:
-            await self.client.place_order(symbol=symbol, side=OrderSide.SELL, quantity=quantity)
+            await self.client.place_order(
+                symbol=symbol, side=OrderSide.SELL, quantity=quantity
+            )
 
     async def action_quit(self):
         """Quit the application."""

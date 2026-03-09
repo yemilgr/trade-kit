@@ -11,7 +11,7 @@ Screen {
 .panel {
   border: solid $primary;
   margin: 1;
-  padding: 0 1;
+  padding: 1 1;
 }
 
 #connection_panel {
@@ -40,13 +40,13 @@ Screen {
   height: 1fr;
 }
 
-#orders_panel {
+#watchlist_panel {
   width: 50%;
   height: 1fr;
   background: $surface;
 }
 
-#orders_table {
+#watchlist_table {
   height: 1fr;
 }
 
