@@ -1,99 +1,235 @@
+/* ============================================================
+   BLOOMBERG TERMINAL THEME
+   ============================================================ */
+
 Screen {
-  background: $background;
-  layout: vertical;
+    background: #000000;
+    color: #e0e0e0;
 }
 
+/* ---- Top Status Bar ---- */
+#statusbar {
+    height: 1;
+    background: #ff6600;
+    width: 100%;
+}
+
+#status_title {
+    width: 1fr;
+    color: #000000;
+    text-style: bold;
+    padding: 0 1;
+}
+
+#status_right {
+    width: auto;
+    color: #000000;
+    text-style: bold;
+    padding: 0 1;
+}
+
+/* ---- Account Metrics Bar ---- */
+#account_bar {
+    height: 4;
+    width: 100%;
+    background: #0a0a0a;
+    border-bottom: solid #ff6600;
+}
+
+.metric_box {
+    width: 1fr;
+    height: 100%;
+    border-right: solid #222222;
+    padding: 0 1;
+}
+
+.metric_label {
+    color: #ff6600;
+    text-style: bold;
+    height: 1;
+}
+
+.metric_value {
+    color: #ffffff;
+    text-style: bold;
+    height: 1;
+}
+
+.mode_paper {
+    color: #ffaa00;
+}
+
+.mode_live {
+    color: #ff4444;
+}
+
+/* ---- Main Layout ---- */
 #main_container {
-  width: 100%;
-  height: 1fr;
+    width: 100%;
+    height: 1fr;
 }
 
+#left_col {
+    width: 65%;
+    height: 100%;
+}
+
+/* ---- Panels ---- */
 .panel {
-  border: solid $primary;
-  margin: 1;
-  padding: 1 1;
+    border: solid #222222;
+    border-top: solid #ff6600;
+    margin: 0;
+    padding: 0;
+    background: #050505;
 }
 
-#connection_panel {
-  height: auto;
-  background: $surface;
+.panel_title {
+    color: #ff6600;
+    text-style: bold;
+    background: #0f0700;
+    padding: 0 1;
+    height: 1;
+    width: 100%;
 }
 
-#account_panel {
-  width: 100%;
-  height: auto;
-  background: $surface;
-}
-
-#middle_section {
-  width: 100%;
-  height: 1fr;
-}
-
+/* ---- Positions ---- */
 #positions_panel {
-  width: 50%;
-  height: 1fr;
-  background: $surface;
+    height: 1fr;
 }
 
 #positions_table {
-  height: 1fr;
+    height: 1fr;
+    background: #000000;
 }
 
-#watchlist_panel {
-  width: 50%;
-  height: 1fr;
-  background: $surface;
+/* ---- Orders ---- */
+#orders_panel {
+    height: 10;
 }
 
-#watchlist_table {
-  height: 1fr;
+#orders_table {
+    height: 1fr;
+    background: #000000;
 }
 
-#logs_panel {
-  width: 100%;
-  height: 35%;
-  background: $surface;
+/* ---- Activity Log ---- */
+#log_panel {
+    width: 35%;
+    height: 100%;
+    background: #020202;
 }
 
+#logs_content {
+    padding: 0 1;
+    color: #aaaaaa;
+}
+
+/* ---- DataTable ---- */
+DataTable {
+    background: #000000;
+    color: #e0e0e0;
+}
+
+DataTable > .datatable--header {
+    background: #0f0700;
+    color: #ff6600;
+    text-style: bold;
+}
+
+DataTable > .datatable--cursor {
+    background: #001a33;
+    color: #ffffff;
+}
+
+DataTable > .datatable--highlight {
+    background: #0a0a0a;
+}
+
+DataTable > .datatable--fixed {
+    background: #0f0700;
+    color: #ff6600;
+}
+
+/* ---- Connection Status ---- */
 .status_connected {
-  color: $success;
+    color: #00ff41;
+    text-style: bold;
 }
 
 .status_disconnected {
-  color: $error;
+    color: #ff4444;
+    text-style: bold;
 }
 
-.log-info {
-  color: $text;
+/* ---- Footer ---- */
+Footer {
+    dock: bottom;
+    background: #0f0700;
+    color: #ff6600;
 }
 
-.log-success {
-  color: $success;
-}
-
-.log-warning {
-  color: $warning;
-}
-
-.log-error {
-  color: $error;
-}
-
+/* ---- Inputs ---- */
 Input {
-  margin: 1 0;
+    background: #0a0a0a;
+    border: solid #555555;
+    color: #ffffff;
+    margin: 1 0;
 }
 
+Input:focus {
+    border: solid #ff6600;
+}
+
+/* ---- Buttons ---- */
 Button {
-  margin: 1 1;
+    background: #1a0800;
+    color: #ff6600;
+    border: solid #ff6600;
+    margin: 0 1;
+    min-width: 14;
 }
 
-DataTable {
-  width: 100%;
-  height: 100%;
+Button:hover {
+    background: #ff6600;
+    color: #000000;
 }
 
+Button.-success {
+    background: #001a00;
+    color: #00ff41;
+    border: solid #00ff41;
+}
+
+Button.-success:hover {
+    background: #00ff41;
+    color: #000000;
+}
+
+Button.-error {
+    background: #1a0000;
+    color: #ff4444;
+    border: solid #ff4444;
+}
+
+Button.-error:hover {
+    background: #ff4444;
+    color: #000000;
+}
+
+/* ---- Rules ---- */
 Rule {
-  margin: 0;
-  padding: 0;
+    color: #333333;
+    margin: 0;
+    padding: 0;
+}
+
+/* ---- Modal Dialog Labels ---- */
+.input_label {
+    color: #ff6600;
+    text-style: bold;
+    margin-top: 1;
+}
+
+.dialog_info {
+    color: #888888;
 }

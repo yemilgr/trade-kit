@@ -45,9 +45,9 @@ class IBConfig:
         """Check if this is a paper trading configuration.
 
         Returns:
-            bool: True if port is 4002 (paper trading), False otherwise.
+            bool: True if port is 4002 or 7497 (paper trading), False otherwise.
         """
-        return self.port == 4002
+        return self.port == 4002 or self.port == 7497
 
     @classmethod
     def sl_percent(cls) -> int | None:

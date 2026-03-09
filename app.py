@@ -1,10 +1,10 @@
 """Main Textual TUI application for Interactive Brokers trading."""
 
 from datetime import datetime
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical, ScrollableContainer
 from textual.widgets import (
-    Header,
     Footer,
     Button,
     Input,
@@ -23,25 +23,31 @@ from models import Account, Position, Order, OrderSide, LogMessage, LogLevel
 
 
 class ConfirmOptionOrderScreen(ModalScreen[bool]):
-    """Modal dialog for order confirmation."""
+    """Modal dialog for option order confirmation."""
 
     DEFAULT_CSS = """
     ConfirmOptionOrderScreen {
         align: center middle;
+        background: rgba(0, 0, 0, 0.85);
     }
-    
     #confirm_dialog {
-        width: 40%;
+        width: 44;
         height: auto;
-        border: thick $background 80%;
-        background: $surface;
-        padding: 2;
+        border: solid #ff6600;
+        background: #0a0a0a;
+        padding: 1 2;
     }
-    
+    #confirm_title {
+        color: #ff6600;
+        text-style: bold;
+        text-align: center;
+        width: 100%;
+    }
     #confirm_buttons {
         width: 100%;
         height: auto;
         align: center middle;
+        margin-top: 1;
     }
     """
 
@@ -57,48 +63,34 @@ class ConfirmOptionOrderScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Container(id="confirm_dialog"):
-            yield Label(f"📈  {self.right} ORDER", id="confirm_title")
+            yield Static(f"-- {self.right} ORDER --", id="confirm_title")
             yield Rule()
-            yield Label("Symbol:")
+            yield Label("SYMBOL:", classes="input_label")
             yield Input(id="symbol", placeholder="e.g. AAPL")
-            # yield Label("Contracts:")
-            # yield Input(id="contracts", placeholder="e.g. 1", value="1")
-            yield Label(f"Right: {self.right}")
+            yield Label(f"RIGHT: {self.right}", classes="dialog_info")
             yield Rule()
             with Horizontal(id="confirm_buttons"):
                 yield Button(f"BUY {self.right}", variant="success", id="confirm_yes")
-                yield Button(
-                    f"SELL {self.right}",
-                    variant="error",
-                    id="confirm_no",
-                    disabled=True,
-                )
+                yield Button("CANCEL", id="confirm_no")
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        """Convert symbol input to uppercase as user types."""
         if event.input.id == "symbol":
             event.input.value = event.input.value.upper()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "confirm_yes":
-            # Capture the symbol from the input
             symbol_input = self.query_one("#symbol", Input)
             self.symbol = symbol_input.value.strip().upper()
-            # Return both confirmed status and symbol as tuple
             self.dismiss((True, self.symbol))
         else:
             self.dismiss((False, ""))
 
     def action_confirm_yes(self) -> None:
-        """Confirm the order when Enter is pressed."""
-        # Capture the symbol from the input
         symbol_input = self.query_one("#symbol", Input)
         self.symbol = symbol_input.value.strip().upper()
-        # Return both confirmed status and symbol as tuple
         self.dismiss((True, self.symbol))
 
     def action_dismiss_cancel(self) -> None:
-        """Dismiss the modal with False (cancel) when Esc is pressed."""
         self.dismiss((False, ""))
 
 
@@ -108,20 +100,26 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
     DEFAULT_CSS = """
     ConfirmStockOrderScreen {
         align: center middle;
+        background: rgba(0, 0, 0, 0.85);
     }
-    
     #confirm_stock_dialog {
-        width: 40%;
+        width: 44;
         height: auto;
-        border: thick $background 80%;
-        background: $surface;
-        padding: 2;
+        border: solid #ff6600;
+        background: #0a0a0a;
+        padding: 1 2;
     }
-    
+    #confirm_stock_title {
+        color: #ff6600;
+        text-style: bold;
+        text-align: center;
+        width: 100%;
+    }
     #confirm_stock_buttons {
         width: 100%;
         height: auto;
         align: center middle;
+        margin-top: 1;
     }
     """
 
@@ -132,28 +130,27 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
 
     def __init__(self, side: str):
         super().__init__()
-        self.side = side  # "BUY" or "SELL"
+        self.side = side
         self.symbol = ""
         self.quantity = 0
 
     def compose(self) -> ComposeResult:
         with Container(id="confirm_stock_dialog"):
-            yield Label(f"📊 {self.side} STOCK SHARES", id="confirm_stock_title")
+            yield Static(f"-- {self.side} STOCK --", id="confirm_stock_title")
             yield Rule()
-            yield Label("Symbol:")
+            yield Label("SYMBOL:", classes="input_label")
             yield Input(id="stock_symbol", placeholder="e.g. AAPL")
-            yield Label("Quantity:")
+            yield Label("QUANTITY:", classes="input_label")
             yield Input(id="stock_quantity", placeholder="e.g. 100", value="100")
             yield Rule()
             with Horizontal(id="confirm_stock_buttons"):
                 variant = "success" if self.side == "BUY" else "error"
                 yield Button(
-                    f"{self.side} Shares", variant=variant, id="confirm_stock_yes"
+                    f"{self.side} SHARES", variant=variant, id="confirm_stock_yes"
                 )
-                yield Button("Cancel", id="confirm_stock_no")
+                yield Button("CANCEL", id="confirm_stock_no")
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        """Convert symbol input to uppercase as user types."""
         if event.input.id == "stock_symbol":
             event.input.value = event.input.value.upper()
 
@@ -164,42 +161,38 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
             self.dismiss((False, "", 0))
 
     def action_confirm_order(self) -> None:
-        """Confirm the order when Enter is pressed."""
         self._capture_and_dismiss(True)
 
     def action_dismiss_cancel(self) -> None:
-        """Dismiss the modal with False (cancel) when Esc is pressed."""
         self.dismiss((False, "", 0))
 
     def _capture_and_dismiss(self, confirmed: bool):
-        """Capture input values and dismiss with result."""
         if confirmed:
             symbol_input = self.query_one("#stock_symbol", Input)
             quantity_input = self.query_one("#stock_quantity", Input)
-
             self.symbol = symbol_input.value.strip().upper()
             try:
                 self.quantity = int(quantity_input.value.strip())
             except ValueError:
                 self.quantity = 0
-
             self.dismiss((True, self.symbol, self.quantity))
         else:
             self.dismiss((False, "", 0))
 
 
 class TradingApp(App):
-    """Main trading TUI application."""
+    """Trading TUI application."""
 
+    DARK = True
     CSS_PATH = "app.tcss"
     BINDINGS = [
         ("q", "quit", "Quit"),
         ("r", "reconnect", "Reconnect"),
-        ("c", "order_call", "CALL Option"),
-        ("p", "order_put", "PUT Option"),
-        # ("b", "buy_stock", "Buy Stock"),
-        # ("s", "sell_stock", "Sell Stock"),
-        ("l", "clear_logs", "Clear Logs"),
+        ("c", "order_call", "Call"),
+        ("p", "order_put", "Put"),
+        ("b", "buy_stock", "Buy Stock"),
+        ("s", "sell_stock", "Sell Stock"),
+        ("l", "clear_logs", "Clear Log"),
     ]
 
     def __init__(self):
@@ -209,135 +202,169 @@ class TradingApp(App):
         self.log_messages: list[LogMessage] = []
         self.max_logs = 1000
 
-        # Set up client callbacks
         self.client.on_log = self.on_log
         self.client.on_account_update = self.on_account_update
         self.client.on_positions_update = self.on_positions_update
         self.client.on_order_update = self.on_order_update
 
     def compose(self) -> ComposeResult:
-        """Create the UI layout."""
-        yield Header()
+        # Top status bar (Bloomberg orange bar)
+        with Horizontal(id="statusbar"):
+            yield Static("TRADE KIT DASHBOARD", id="status_title")
+            yield Static("", id="status_right")
 
-        with Container(id="main_container"):
-            # Account panel
-            with Container(id="account_panel", classes="panel"):
-                # yield Label("📊 Account Overview", id="account_title")
-                yield Label("Connection Status: ", id="connection_status")
-                yield Rule()
-                yield Label("Not connected", id="account_info")
+        # Account metrics bar
+        with Horizontal(id="account_bar"):
+            with Container(classes="metric_box"):
+                yield Static("ACCOUNT", classes="metric_label")
+                yield Static("--", id="account_id", classes="metric_value")
+            with Container(classes="metric_box"):
+                yield Static("CASH", classes="metric_label")
+                yield Static("--", id="account_cash", classes="metric_value")
+            with Container(classes="metric_box"):
+                yield Static("NET LIQ", classes="metric_label")
+                yield Static("--", id="account_netliq", classes="metric_value")
+            with Container(classes="metric_box"):
+                yield Static("BUYING PWR", classes="metric_label")
+                yield Static("--", id="account_bp", classes="metric_value")
+            with Container(classes="metric_box"):
+                yield Static("MODE", classes="metric_label")
+                mode = "PAPER" if self.config.is_paper_trading else "LIVE"
+                mode_class = (
+                    "mode_paper" if self.config.is_paper_trading else "mode_live"
+                )
+                yield Static(
+                    mode, id="account_mode", classes=f"metric_value {mode_class}"
+                )
+            with Container(classes="metric_box"):
+                yield Static("STATUS", classes="metric_label")
+                yield Static(
+                    "OFFLINE",
+                    id="connection_status",
+                    classes="metric_value status_disconnected",
+                )
 
-            # Horizontal layout for positions and orders
-            with Horizontal(id="middle_section"):
-                # Positions panel
+        # Main content: left (positions + orders) | right (log)
+        with Horizontal(id="main_container"):
+            with Vertical(id="left_col"):
                 with Container(id="positions_panel", classes="panel"):
-                    yield Label("📈 Positions", id="positions_title")
-                    yield Rule()
-                    table = DataTable(id="positions_table")
+                    yield Static("POSITIONS", classes="panel_title")
+                    table = DataTable(id="positions_table", cursor_type="row")
                     table.add_columns(
-                        "Symbol",
-                        "Qty",
-                        "Avg Cost",
-                        "Mkt Price",
-                        "Mkt Value",
+                        "SYMBOL",
+                        "QTY",
+                        "AVG COST",
+                        "MKT PRICE",
+                        "MKT VALUE",
                         "P&L",
                         "P&L %",
                     )
                     yield table
 
-                # Orders/Watchlist panel
-                with Container(id="watchlist_panel", classes="panel"):
-                    yield Label("📋 Watchlist", id="watchlist_title")
-                    yield Rule()
-                    watchlist_table = DataTable(id="watchlist_table")
-                    watchlist_table.add_columns(
-                        "Time",
-                        "Symbol",
-                        "Side",
-                        "Qty",
-                        "Status",
+                with Container(id="orders_panel", classes="panel"):
+                    yield Static("ORDER ACTIVITY", classes="panel_title")
+                    orders_table = DataTable(id="orders_table", cursor_type="row")
+                    orders_table.add_columns(
+                        "TIME", "SYMBOL", "SIDE", "QTY", "TYPE", "STATUS"
                     )
-                    yield watchlist_table
+                    yield orders_table
 
-            # Logs panel at the bottom
-            with ScrollableContainer(id="logs_panel", classes="panel"):
-                yield Label("📋 Activity Log", id="logs_title")
-                yield Rule()
+            with ScrollableContainer(id="log_panel", classes="panel"):
+                yield Static("ACTIVITY LOG", classes="panel_title")
                 yield Static("", id="logs_content")
 
         yield Footer()
 
     async def on_mount(self) -> None:
-        """Initialize when app is mounted."""
-        self.title = "Trading Kit - IB"
-        self.sub_title = f"Connected to {self.config.host}:{self.config.port}"
-
-        # Auto-connect on startup
+        self.set_interval(1, self.update_clock)
+        self.update_clock()
         self.connect_to_ib()
+
+    def update_clock(self):
+        now = datetime.now().strftime("%H:%M:%S")
+        mode = "PAPER" if self.config.is_paper_trading else "LIVE"
+        self.query_one("#status_right", Static).update(f"{now}  {mode} MODE")
 
     @work(exclusive=True)
     async def connect_to_ib(self):
-        """Connect to Interactive Brokers."""
         connected = await self.client.connect()
         self.update_connection_status(connected)
 
     def update_connection_status(self, connected: bool):
-        """Update connection status display."""
-        status_label = self.query_one("#connection_status", Label)
+        status = self.query_one("#connection_status", Static)
         if connected:
-            status_label.update("Connection Status: ✅ Connected")
-            status_label.add_class("status_connected")
-            status_label.remove_class("status_disconnected")
+            status.update("CONNECTED")
+            status.add_class("status_connected")
+            status.remove_class("status_disconnected")
         else:
-            status_label.update("Connection Status: ❌ Disconnected")
-            status_label.add_class("status_disconnected")
-            status_label.remove_class("status_connected")
+            status.update("OFFLINE")
+            status.add_class("status_disconnected")
+            status.remove_class("status_connected")
 
     def on_log(self, log_msg: LogMessage):
-        """Handle log messages from the client."""
         self.log_messages.append(log_msg)
-
-        # Keep only last N messages
         if len(self.log_messages) > self.max_logs:
             self.log_messages = self.log_messages[-self.max_logs :]
 
-        # Update logs display
-        logs_content = self.query_one("#logs_content", Static)
-        log_text = "\n".join(str(msg) for msg in self.log_messages[-20:])
-        logs_content.update(log_text)
+        lines = []
+        for msg in self.log_messages[-40:]:
+            time_str = msg.timestamp.strftime("%H:%M:%S")
+            # Escape Rich markup in message text
+            text = msg.message.replace("[", "\\[")
+            if msg.level == LogLevel.ERROR:
+                lines.append(f"[red]{time_str} ERR  {text}[/red]")
+            elif msg.level == LogLevel.WARNING:
+                lines.append(f"[yellow]{time_str} WARN {text}[/yellow]")
+            elif msg.level == LogLevel.DEBUG:
+                lines.append(f"[dim]{time_str} DBG  {text}[/dim]")
+            else:
+                lines.append(f"[white]{time_str} INFO {text}[/white]")
+
+        self.query_one("#logs_content", Static).update("\n".join(lines))
 
     def on_account_update(self, account: Account):
-        """Handle account updates."""
-        account_info = self.query_one("#account_info", Label)
-        account_info.update(str(account))
+        self.query_one("#account_id", Static).update(account.account_id)
+        self.query_one("#account_cash", Static).update(f"${account.cash_balance:,.0f}")
+        self.query_one("#account_netliq", Static).update(
+            f"${account.net_liquidation:,.0f}"
+        )
+        self.query_one("#account_bp", Static).update(f"${account.buying_power:,.0f}")
 
     def on_positions_update(self, positions: list[Position]):
-        """Handle positions updates."""
         table = self.query_one("#positions_table", DataTable)
         table.clear()
-
         for pos in positions:
+            pnl = pos.total_pnl
+            pnl_pct = pos.total_pnl_percentage()
+            pnl_style = "bold green" if pnl >= 0 else "bold red"
+            sign = "+" if pnl >= 0 else ""
             table.add_row(
                 pos.localSymbol or pos.symbol,
                 f"{pos.quantity:,.0f}",
-                f"${pos.avg_cost:.2f}",
-                f"${pos.market_price:.2f}",
-                f"${pos.market_value:,.2f}",
-                f"${pos.total_pnl:,.2f}",
-                f"{pos.total_pnl_percentage():.2f}%",
+                f"{pos.avg_cost:.2f}",
+                f"{pos.market_price:.2f}",
+                f"{pos.market_value:,.2f}",
+                Text(f"{sign}{pnl:,.2f}", style=pnl_style),
+                Text(f"{sign}{pnl_pct:.2f}%", style=pnl_style),
             )
 
     def on_order_update(self, order: Order):
-        """Handle order status updates."""
-        pass
+        table = self.query_one("#orders_table", DataTable)
+        time_str = datetime.now().strftime("%H:%M:%S")
+        side_style = "bold green" if order.side == OrderSide.BUY else "bold red"
+        table.add_row(
+            time_str,
+            order.symbol,
+            Text(order.side.value, style=side_style),
+            str(order.quantity),
+            order.order_type,
+            order.status,
+        )
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Handle button presses."""
         button_id = event.button.id
-
         if button_id == "reconnect_btn":
             self.action_reconnect()
-
         elif button_id in ("buy_btn", "sell_btn"):
             self.handle_order_button(button_id)
 
@@ -347,23 +374,18 @@ class TradingApp(App):
 
     @work(exclusive=True)
     async def action_reconnect(self):
-        """Reconnect to Interactive Brokers."""
         await self.client.disconnect()
         self.connect_to_ib()
 
     def action_clear_logs(self):
-        """Clear the activity logs."""
         self.log_messages.clear()
-        logs_content = self.query_one("#logs_content", Static)
-        logs_content.update("")
+        self.query_one("#logs_content", Static).update("")
 
     @work(exclusive=True)
     async def action_order_call(self):
-        """Action to order a Call option."""
         confirmed, symbol = await self.push_screen_wait(
             ConfirmOptionOrderScreen("CALL")
         )
-
         if confirmed and symbol:
             order_type = self.config.order_type()
             budget = self.client.account.cash_balance * (
@@ -378,9 +400,7 @@ class TradingApp(App):
 
     @work(exclusive=True)
     async def action_order_put(self):
-        """Action to order a Put option."""
         confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen("PUT"))
-
         if confirmed and symbol:
             order_type = self.config.order_type()
             budget = self.client.account.cash_balance * (
@@ -395,11 +415,9 @@ class TradingApp(App):
 
     @work(exclusive=True)
     async def action_buy_stock(self):
-        """Action to buy stock shares."""
         confirmed, symbol, quantity = await self.push_screen_wait(
             ConfirmStockOrderScreen("BUY")
         )
-
         if confirmed and symbol and quantity > 0:
             await self.client.place_order(
                 symbol=symbol, side=OrderSide.BUY, quantity=quantity
@@ -407,24 +425,20 @@ class TradingApp(App):
 
     @work(exclusive=True)
     async def action_sell_stock(self):
-        """Action to sell stock shares."""
         confirmed, symbol, quantity = await self.push_screen_wait(
             ConfirmStockOrderScreen("SELL")
         )
-
         if confirmed and symbol and quantity > 0:
             await self.client.place_order(
                 symbol=symbol, side=OrderSide.SELL, quantity=quantity
             )
 
     async def action_quit(self):
-        """Quit the application."""
         await self.client.disconnect()
         self.exit()
 
 
 def main():
-    """Entry point for the application."""
     app = TradingApp()
     app.run()
 
