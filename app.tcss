@@ -70,7 +70,13 @@ Screen {
 }
 
 #left_col {
-    width: 65%;
+    width: 60%;
+    height: 100%;
+}
+
+/* ---- Right Column (Watchlist + Log) ---- */
+#right_col {
+    width: 40%;
     height: 100%;
 }
 
@@ -104,7 +110,7 @@ Screen {
 
 /* ---- Orders ---- */
 #orders_panel {
-    height: 10;
+    height: 20;
 }
 
 #orders_table {
@@ -112,10 +118,25 @@ Screen {
     background: #000000;
 }
 
+/* ---- Watchlist ---- */
+#watchlist_panel {
+    height: 1fr;
+    border-top: solid #00cc66;
+}
+
+#watchlist_panel .panel_title {
+    color: #00cc66;
+    background: #001a0d;
+}
+
+#watchlist_table {
+    height: 1fr;
+    background: #000000;
+}
+
 /* ---- Activity Log ---- */
 #log_panel {
-    width: 35%;
-    height: 100%;
+    height: 20;
     background: #020202;
 }
 

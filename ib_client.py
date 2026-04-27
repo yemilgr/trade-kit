@@ -19,8 +19,9 @@ from ib_async import (
 )
 
 from ib_config import IBConfig
-from models import Account, Position, Quote, Order, Opt, OrderSide, LogMessage, LogLevel, LogLevelValue
+from models import Account, Position, Quote, Order, Opt, OrderSide, LogMessage, LogLevel, LogLevelValue, WatchlistItem
 from opt_utils import best_opt
+from watchlist import WatchlistAnalyzer
 
 
 class IBClient:
@@ -46,12 +47,17 @@ class IBClient:
         self.on_positions_update: Optional[Callable[[List[Position]], None]] = None
         self.on_quote_update: Optional[Callable[[Quote], None]] = None
         self.on_order_update: Optional[Callable[[Order], None]] = None
+        self.on_watchlist_update: Optional[Callable[[Dict[str, WatchlistItem]], None]] = None
 
         # State
         self.account: Optional[Account] = None
         self.positions: Dict[str, Position] = {}
         self.quotes: Dict[str, Quote] = {}
         self.subscribed_symbols: set = set()
+
+        # Watchlist state
+        self._watchlist_analyzer: Optional[WatchlistAnalyzer] = None
+        self._depth_tickers: Dict[str, object] = {}  # symbol -> depth Ticker
 
     def _log(self, level: LogLevel, message: str):
         """Internal logging method.
@@ -637,6 +643,147 @@ class IBClient:
                 LogLevel.INFO, f" - TP [{trades['take_profit'].order.orderId}]: {oposite_action} @ ${tp_limit_price:.2f}")
 
         return trades
+
+    ### Watchlist ###
+
+    async def subscribe_watchlist(
+        self,
+        symbols: List[str],
+        thresholds: Optional[Dict[str, int]] = None,
+        on_alert: Optional[Callable] = None,
+    ) -> None:
+        """Subscribe to market data + DOM for watchlist flow analysis.
+
+        Args:
+            symbols: List of stock symbols to watch.
+            thresholds: Optional per-symbol DOM wall size thresholds.
+            on_alert: Optional callback(symbol, signal) fired on absorption/pressure alerts.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return
+
+        self._watchlist_analyzer = WatchlistAnalyzer(
+            symbols=symbols,
+            thresholds=thresholds,
+            on_alert=on_alert,
+        )
+
+        for symbol in symbols:
+            try:
+                contract = Stock(symbol, "SMART", "USD")
+                qualified = await self.ib.qualifyContractsAsync(contract)
+                if not qualified:
+                    self._log(LogLevel.WARNING, f"Could not qualify {symbol}, skipping")
+                    continue
+
+                contract = qualified[0]
+
+                # Market data with tick 233 (shortTermVolume) for absorption detection
+                mkt_ticker = self.ib.reqMktData(contract, "233", False, False)
+                mkt_ticker.updateEvent += lambda t, s=symbol: self._on_watchlist_ticker(t, s)
+
+                # DOM / Level 2 for ratio + walls
+                depth_ticker = self.ib.reqMktDepth(contract, numRows=10)
+                depth_ticker.updateEvent += lambda t, s=symbol: self._on_watchlist_depth(t, s)
+                self._depth_tickers[symbol] = depth_ticker
+
+                self._log(LogLevel.INFO, f"Watchlist: subscribed to {symbol}")
+
+            except Exception as e:
+                self._log(LogLevel.ERROR, f"Watchlist: failed to subscribe {symbol}: {e}")
+
+    async def unsubscribe_watchlist(self) -> None:
+        """Cancel all watchlist market data and DOM subscriptions."""
+        if not self._watchlist_analyzer:
+            return
+
+        for symbol in list(self._watchlist_analyzer.state.keys()):
+            try:
+                contract = Stock(symbol, "SMART", "USD")
+                self.ib.cancelMktData(contract)
+                if symbol in self._depth_tickers:
+                    self.ib.cancelMktDepth(contract)
+            except Exception as e:
+                self._log(LogLevel.ERROR, f"Watchlist: error unsubscribing {symbol}: {e}")
+
+        self._depth_tickers.clear()
+        self._watchlist_analyzer = None
+        self._log(LogLevel.INFO, "Watchlist: all subscriptions cancelled")
+
+    async def add_watchlist_symbol(self, symbol: str) -> None:
+        """Add a single symbol to the running watchlist."""
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return
+
+        if self._watchlist_analyzer is None:
+            self._watchlist_analyzer = WatchlistAnalyzer(symbols=[])
+
+        if symbol in self._watchlist_analyzer.state:
+            self._log(LogLevel.WARNING, f"Watchlist: {symbol} already tracked")
+            return
+
+        self._watchlist_analyzer.add_symbol(symbol)
+
+        try:
+            contract = Stock(symbol, "SMART", "USD")
+            qualified = await self.ib.qualifyContractsAsync(contract)
+            if not qualified:
+                self._watchlist_analyzer.remove_symbol(symbol)
+                self._log(LogLevel.WARNING, f"Watchlist: could not qualify {symbol}")
+                return
+
+            contract = qualified[0]
+
+            mkt_ticker = self.ib.reqMktData(contract, "233", False, False)
+            mkt_ticker.updateEvent += lambda t, s=symbol: self._on_watchlist_ticker(t, s)
+
+            depth_ticker = self.ib.reqMktDepth(contract, numRows=10)
+            depth_ticker.updateEvent += lambda t, s=symbol: self._on_watchlist_depth(t, s)
+            self._depth_tickers[symbol] = depth_ticker
+
+            self._log(LogLevel.INFO, f"Watchlist: added {symbol}")
+
+        except Exception as e:
+            self._watchlist_analyzer.remove_symbol(symbol)
+            self._log(LogLevel.ERROR, f"Watchlist: failed to add {symbol}: {e}")
+
+    async def remove_watchlist_symbol(self, symbol: str) -> None:
+        """Remove a single symbol from the running watchlist."""
+        if not self._watchlist_analyzer or symbol not in self._watchlist_analyzer.state:
+            return
+
+        try:
+            contract = Stock(symbol, "SMART", "USD")
+            self.ib.cancelMktData(contract)
+            if symbol in self._depth_tickers:
+                self.ib.cancelMktDepth(contract)
+                del self._depth_tickers[symbol]
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Watchlist: error removing {symbol}: {e}")
+
+        self._watchlist_analyzer.remove_symbol(symbol)
+        self._log(LogLevel.INFO, f"Watchlist: removed {symbol}")
+
+        if self.on_watchlist_update:
+            self.on_watchlist_update(self._watchlist_analyzer.state)
+
+    def _on_watchlist_ticker(self, ticker: Ticker, symbol: str) -> None:
+        """Handle market data update for watchlist absorption detection."""
+        if not self._watchlist_analyzer:
+            return
+        self._watchlist_analyzer.on_ticker(ticker, symbol)
+        if self.on_watchlist_update:
+            self.on_watchlist_update(self._watchlist_analyzer.state)
+
+    def _on_watchlist_depth(self, ticker: Ticker, symbol: str) -> None:
+        """Handle DOM update for watchlist flow analysis."""
+        if not self._watchlist_analyzer:
+            return
+        self._watchlist_analyzer.on_depth(ticker, symbol)
+        if self.on_watchlist_update:
+            self.on_watchlist_update(self._watchlist_analyzer.state)
 
     ### Events ###
 

@@ -19,7 +19,7 @@ from textual import work
 
 from ib_config import IBConfig
 from ib_client import IBClient
-from models import Account, Position, Order, OrderSide, LogMessage, LogLevel
+from models import Account, Position, Order, OrderSide, LogMessage, LogLevel, WatchlistItem
 
 
 class ConfirmOptionOrderScreen(ModalScreen[bool]):
@@ -180,6 +180,72 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
             self.dismiss((False, "", 0))
 
 
+class AddWatchlistModal(ModalScreen[str]):
+    """Modal for adding a symbol to the watchlist."""
+
+    DEFAULT_CSS = """
+    AddWatchlistModal {
+        align: center middle;
+        background: rgba(0, 0, 0, 0.85);
+    }
+    #wl_dialog {
+        width: 40;
+        height: auto;
+        border: solid #00cc66;
+        background: #0a0a0a;
+        padding: 1 2;
+    }
+    #wl_title {
+        color: #00cc66;
+        text-style: bold;
+        text-align: center;
+        width: 100%;
+    }
+    #wl_buttons {
+        width: 100%;
+        height: auto;
+        align: center middle;
+        margin-top: 1;
+    }
+    """
+
+    BINDINGS = [
+        ("escape", "dismiss_cancel", "Cancel"),
+        Binding("enter", "confirm_add", "Add", priority=True),
+    ]
+
+    def compose(self) -> ComposeResult:
+        with Container(id="wl_dialog"):
+            yield Static("-- ADD TO WATCHLIST --", id="wl_title")
+            yield Rule()
+            yield Label("SYMBOL:", classes="input_label")
+            yield Input(id="wl_symbol", placeholder="e.g. AAPL")
+            yield Rule()
+            with Horizontal(id="wl_buttons"):
+                yield Button("ADD", variant="success", id="wl_confirm")
+                yield Button("CANCEL", id="wl_cancel")
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "wl_symbol":
+            event.input.value = event.input.value.upper()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "wl_confirm":
+            self._dismiss_with_symbol()
+        else:
+            self.dismiss("")
+
+    def action_confirm_add(self) -> None:
+        self._dismiss_with_symbol()
+
+    def action_dismiss_cancel(self) -> None:
+        self.dismiss("")
+
+    def _dismiss_with_symbol(self) -> None:
+        symbol = self.query_one("#wl_symbol", Input).value.strip().upper()
+        self.dismiss(symbol)
+
+
 class TradingApp(App):
     """Trading TUI application."""
 
@@ -193,6 +259,8 @@ class TradingApp(App):
         ("b", "buy_stock", "Buy Stock"),
         ("s", "sell_stock", "Sell Stock"),
         ("l", "clear_logs", "Clear Log"),
+        ("w", "watchlist_add", "Watch+"),
+        ("W", "watchlist_remove", "Watch-"),
     ]
 
     def __init__(self):
@@ -244,7 +312,7 @@ class TradingApp(App):
                     classes="metric_value status_disconnected",
                 )
 
-        # Main content: left (positions + orders) | right (log)
+        # Main content: left (positions + orders) | right (watchlist + log)
         with Horizontal(id="main_container"):
             with Vertical(id="left_col"):
                 with Container(id="positions_panel", classes="panel"):
@@ -269,14 +337,32 @@ class TradingApp(App):
                     )
                     yield orders_table
 
-            with ScrollableContainer(id="log_panel", classes="panel"):
-                yield Static("ACTIVITY LOG", classes="panel_title")
-                yield Static("", id="logs_content")
+            with Vertical(id="right_col"):
+                with Container(id="watchlist_panel", classes="panel"):
+                    yield Static(
+                        "WATCHLIST  [dim][w] add  [W] remove[/dim]",
+                        classes="panel_title",
+                    )
+                    wl_table = DataTable(
+                        id="watchlist_table", cursor_type="row", zebra_stripes=True
+                    )
+                    for label, key in [
+                        ("SYMBOL", "wl_sym"), ("PRICE", "wl_price"),
+                        ("RATIO%", "wl_ratio"), ("WALL", "wl_wall"),
+                        ("SIGNAL", "wl_signal"), ("TREND", "wl_trend"),
+                    ]:
+                        wl_table.add_column(label, key=key)
+                    yield wl_table
+
+                with ScrollableContainer(id="log_panel", classes="panel"):
+                    yield Static("ACTIVITY LOG", classes="panel_title")
+                    yield Static("", id="logs_content")
 
         yield Footer()
 
     async def on_mount(self) -> None:
         self.set_interval(1, self.update_clock)
+        self.set_interval(1, self._tick_watchlist)
         self.update_clock()
         self.connect_to_ib()
 
@@ -432,6 +518,95 @@ class TradingApp(App):
             await self.client.place_order(
                 symbol=symbol, side=OrderSide.SELL, quantity=quantity
             )
+
+    # --- Watchlist ---
+
+    def _tick_watchlist(self) -> None:
+        """Rebuild watchlist table from current analyzer state."""
+        analyzer = self.client._watchlist_analyzer
+        if analyzer is None:
+            return
+
+        table = self.query_one("#watchlist_table", DataTable)
+        existing_keys = set(table.rows.keys())
+        current_symbols = set(analyzer.state.keys())
+
+        # Remove rows for symbols that were deleted
+        for key in existing_keys - current_symbols:
+            table.remove_row(key)
+
+        for symbol, item in analyzer.state.items():
+            row = self._watchlist_row(item)
+            if symbol in table.rows:
+                for col, val in zip(
+                    ["wl_sym", "wl_price", "wl_ratio", "wl_wall", "wl_signal", "wl_trend"],
+                    row,
+                ):
+                    table.update_cell(symbol, col, val)
+            else:
+                table.add_row(*row, key=symbol)
+
+    def _watchlist_row(self, item: WatchlistItem) -> tuple:
+        ratio_bar = self._ratio_bar(item.ratio)
+        signal = self._signal_markup(item)
+        wall = (
+            f"[yellow]{item.wall_type[:3]} {item.wall_price:.2f}[/]"
+            if item.wall_type
+            else "-"
+        )
+        trend = self._trend_time(item.trend_seconds)
+        return (
+            f"[bold cyan]{item.symbol}[/]",
+            f"${item.price:.2f}" if item.price else "-",
+            ratio_bar,
+            wall,
+            signal,
+            trend,
+        )
+
+    @staticmethod
+    def _ratio_bar(ratio: int, width: int = 10) -> str:
+        filled = int(ratio / 100 * width)
+        empty = width - filled
+        color = "green" if ratio >= 50 else "red"
+        return f"[{color}]{'█' * filled}[/][dim]{'░' * empty}[/] {ratio}%"
+
+    @staticmethod
+    def _signal_markup(item: WatchlistItem) -> str:
+        s = item.signal
+        if item.absorption:
+            return f"[bold red]{s}[/]"
+        if "BUY" in s:
+            return f"[bold green]{s}[/]"
+        if "SELL" in s:
+            return f"[bold magenta]{s}[/]"
+        if item.wall_type:
+            return f"[yellow]{s}[/]"
+        return f"[dim]{s}[/]"
+
+    @staticmethod
+    def _trend_time(seconds: int) -> str:
+        if seconds <= 0:
+            return "-"
+        m, s = divmod(seconds, 60)
+        return f"{m}m{s:02d}s" if m else f"{s}s"
+
+    @work(exclusive=False)
+    async def action_watchlist_add(self) -> None:
+        symbol = await self.push_screen_wait(AddWatchlistModal())
+        if symbol:
+            await self.client.add_watchlist_symbol(symbol)
+
+    @work(exclusive=False)
+    async def action_watchlist_remove(self) -> None:
+        table = self.query_one("#watchlist_table", DataTable)
+        if table.cursor_row < 0 or not table.rows:
+            return
+        # Get symbol from the row key (which equals the symbol string)
+        row_key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key
+        symbol = str(row_key.value)
+        if symbol:
+            await self.client.remove_watchlist_symbol(symbol)
 
     async def action_quit(self):
         await self.client.disconnect()

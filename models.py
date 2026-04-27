@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Optional, Dict
 
 
 class OrderType(Enum):
@@ -199,6 +199,22 @@ class Opt:
             f"Theta: {self.theta:.2f} | "
             f"Vol: {self.volume:,} | OI: {self.open_interest:,}"
         )
+
+@dataclass
+class WatchlistItem:
+    """Watchlist item tracking real-time flow and absorption signals."""
+
+    symbol: str
+    price: float = 0.0
+    ratio: int = 50          # bid volume % of total DOM volume
+    wall_price: float = 0.0
+    wall_type: str = ""      # "SUPPORT" or "RESISTANCE"
+    wall_size: int = 0
+    absorption: bool = False
+    trend_strength: int = 0  # 0-100
+    trend_seconds: int = 0   # seconds of sustained extreme ratio
+    signal: str = "WAITING..."
+
 
 @dataclass
 class LogMessage:
