@@ -45,9 +45,9 @@ class IBConfig:
         """Check if this is a paper trading configuration.
 
         Returns:
-            bool: True if port is 4002 or 7497 (paper trading), False otherwise.
+            bool: True if port is 4002 or 7496 (paper trading), False otherwise.
         """
-        return self.port == 4002 or self.port == 7497
+        return self.port == 4002 or self.port == 7496
 
     @classmethod
     def sl_percent(cls) -> int | None:
@@ -82,7 +82,7 @@ class IBConfig:
         """
         try:
             return int(os.getenv("BUDGET_PERCENT"))
-        except ValueError:
+        except TypeError or ValueError:
             return None
 
     def order_type(self) -> str:
@@ -92,6 +92,17 @@ class IBConfig:
             str: Order type string.
         """
         return os.getenv("ORDER_TYPE", "LMT").upper()
+
+    def number_of_strikes(self) -> int:
+        """Load number of strikes from environment variables.
+
+        Returns:
+            int: Number of strikes.
+        """
+        try:
+            return int(os.getenv("NUM_STRIKES", 20))
+        except TypeError or ValueError:
+            return 20
 
     @classmethod
     def log_level(cls) -> str:

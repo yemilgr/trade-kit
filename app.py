@@ -388,11 +388,16 @@ class TradingApp(App):
         )
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = self.client.account.cash_balance * (
-                self.config.budget_percent() / 100
+            budget = (
+                self.client.account.cash_balance * (self.config.budget_percent() / 100)
+                if self.config.budget_percent()
+                else None
             )
             chain = await self.client.get_opt_chain(
-                symbol, right="C", moneyness="OTM", num_options=25
+                symbol,
+                right="C",
+                moneyness="OTM",
+                num_options=self.config.number_of_strikes(),
             )
             await self.client.place_opt_order(
                 option_chain=chain, action="BUY", order_type=order_type, budget=budget
@@ -403,11 +408,16 @@ class TradingApp(App):
         confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen("PUT"))
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = self.client.account.cash_balance * (
-                self.config.budget_percent() / 100
+            budget = (
+                self.client.account.cash_balance * (self.config.budget_percent() / 100)
+                if self.config.budget_percent()
+                else None
             )
             chain = await self.client.get_opt_chain(
-                symbol, right="P", moneyness="OTM", num_options=25
+                symbol,
+                right="P",
+                moneyness="OTM",
+                num_options=self.config.number_of_strikes(),
             )
             await self.client.place_opt_order(
                 option_chain=chain, action="BUY", order_type=order_type, budget=budget
