@@ -364,6 +364,89 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Failed to place order: {str(e)}")
             return None
 
+    async def close_position(self, position: Position) -> Optional[Order]:
+        """Close an open position at market price.
+
+        Args:
+            position: The Position to close.
+
+        Returns:
+            Order object if submitted successfully, None otherwise.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return None
+
+        try:
+            portfolio = self.ib.portfolio()
+
+            # Options have a unique localSymbol; for stocks localSymbol may equal
+            # symbol or be empty, so fall back to a symbol match.
+            item = next(
+                (
+                    i
+                    for i in portfolio
+                    if position.localSymbol
+                    and i.contract.localSymbol == position.localSymbol
+                ),
+                None,
+            ) or next(
+                (i for i in portfolio if i.contract.symbol == position.symbol),
+                None,
+            )
+
+            if not item:
+                self._log(
+                    LogLevel.ERROR,
+                    f"Position {position.localSymbol or position.symbol} not found in portfolio",
+                )
+                return None
+
+            contract = item.contract
+            self._log(
+                LogLevel.DEBUG,
+                f"Close contract: secType={contract.secType} exchange={contract.exchange!r} conId={contract.conId}",
+            )
+
+            # Re-qualify so the contract has consistent exchange/conId fields that
+            # IB's order validator accepts (raw portfolio contracts often have a
+            # specific primary exchange instead of "SMART", causing ValidationError).
+            qualified = await self.ib.qualifyContractsAsync(contract)
+            if not qualified:
+                self._log(
+                    LogLevel.ERROR,
+                    f"Could not qualify contract for {position.localSymbol or position.symbol}",
+                )
+                return None
+
+            qty = abs(int(position.quantity))
+            action = "SELL" if position.quantity > 0 else "BUY"
+            side = OrderSide.SELL if position.quantity > 0 else OrderSide.BUY
+
+            ib_order = MarketOrder(action, qty)
+            trade = self.ib.placeOrder(contract, ib_order)
+
+            order = Order(
+                symbol=position.symbol,
+                side=side,
+                quantity=qty,
+                order_type="MKT",
+                order_id=trade.order.orderId,
+                status=trade.orderStatus.status,
+                submit_time=datetime.now(),
+            )
+
+            self._log(
+                LogLevel.INFO,
+                f"Close position: {action} {qty} {position.localSymbol or position.symbol} @ MKT (ID: {order.order_id})",
+            )
+
+            return order
+
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to close position: {str(e)}")
+            return None
+
     ###
 
     async def get_opt_chain(

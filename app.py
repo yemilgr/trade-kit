@@ -180,6 +180,78 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
             self.dismiss((False, "", 0))
 
 
+class ConfirmClosePositionScreen(ModalScreen[bool]):
+    """Modal dialog for closing an open position."""
+
+    DEFAULT_CSS = """
+    ConfirmClosePositionScreen {
+        align: center middle;
+        background: rgba(0, 0, 0, 0.85);
+    }
+    #close_pos_dialog {
+        width: 44;
+        height: auto;
+        border: solid #ff4444;
+        background: #0a0a0a;
+        padding: 1 2;
+    }
+    #close_pos_title {
+        color: #ff4444;
+        text-style: bold;
+        text-align: center;
+        width: 100%;
+    }
+    #close_pos_buttons {
+        width: 100%;
+        height: auto;
+        align: center middle;
+        margin-top: 1;
+    }
+    """
+
+    BINDINGS = [
+        ("escape", "dismiss_cancel", "Cancel"),
+        Binding("enter", "confirm_close", "Confirm", priority=True),
+    ]
+
+    def __init__(self, position: "Position"):
+        super().__init__()
+        self.position = position
+
+    def compose(self) -> ComposeResult:
+        pos = self.position
+        symbol = pos.localSymbol or pos.symbol
+        qty = abs(pos.quantity)
+        direction = "LONG" if pos.quantity > 0 else "SHORT"
+        action = "SELL" if pos.quantity > 0 else "BUY"
+        pnl = pos.total_pnl
+        sign = "+" if pnl >= 0 else ""
+
+        with Container(id="close_pos_dialog"):
+            yield Static("-- CLOSE POSITION --", id="close_pos_title")
+            yield Rule()
+            yield Label(f"SYMBOL:   {symbol}", classes="dialog_info")
+            yield Label(f"POSITION: {direction} {qty:,.0f}", classes="dialog_info")
+            yield Label(f"ACTION:   {action} {qty:,.0f} @ MKT", classes="dialog_info")
+            yield Label(f"P&L:      {sign}{pnl:,.2f}", classes="dialog_info")
+            yield Rule()
+            with Horizontal(id="close_pos_buttons"):
+                yield Button(f"{action} {qty:,.0f}", variant="error", id="close_pos_confirm")
+                yield Button("CANCEL", id="close_pos_cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "close_pos_confirm":
+            self.dismiss(True)
+        else:
+            self.dismiss(False)
+
+    def action_confirm_close(self) -> None:
+        self.dismiss(True)
+
+    def action_dismiss_cancel(self) -> None:
+        self.dismiss(False)
+
+
 class TradingApp(App):
     """Trading TUI application."""
 
@@ -192,6 +264,8 @@ class TradingApp(App):
         ("p", "order_put", "Put"),
         ("b", "buy_stock", "Buy Stock"),
         ("s", "sell_stock", "Sell Stock"),
+        ("x", "close_position", "Close Pos"),
+        Binding("enter", "close_position", "Close Pos", show=False),
         ("l", "clear_logs", "Clear Log"),
     ]
 
@@ -201,6 +275,7 @@ class TradingApp(App):
         self.client = IBClient(self.config)
         self.log_messages: list[LogMessage] = []
         self.max_logs = 1000
+        self._positions: list[Position] = []
 
         self.client.on_log = self.on_log
         self.client.on_account_update = self.on_account_update
@@ -331,6 +406,7 @@ class TradingApp(App):
         self.query_one("#account_bp", Static).update(f"${account.buying_power:,.0f}")
 
     def on_positions_update(self, positions: list[Position]):
+        self._positions = positions
         table = self.query_one("#positions_table", DataTable)
         table.clear()
         for pos in positions:
@@ -442,6 +518,21 @@ class TradingApp(App):
             await self.client.place_order(
                 symbol=symbol, side=OrderSide.SELL, quantity=quantity
             )
+
+    @work(exclusive=True)
+    async def action_close_position(self):
+        table = self.query_one("#positions_table", DataTable)
+        if not self._positions or table.row_count == 0:
+            return
+
+        row_idx = table.cursor_row
+        if row_idx < 0 or row_idx >= len(self._positions):
+            return
+
+        position = self._positions[row_idx]
+        confirmed = await self.push_screen_wait(ConfirmClosePositionScreen(position))
+        if confirmed:
+            await self.client.close_position(position)
 
     async def action_quit(self):
         await self.client.disconnect()
