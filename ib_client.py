@@ -664,7 +664,9 @@ class IBClient:
         lmt_price = option.ask if action.upper() == "BUY" else option.bid
 
         # Calculate quantity based on budget and limit price
-        quantity = quantity or (budget // (lmt_price * 100))
+        quantity = quantity or (
+            budget // (lmt_price * 100) if budget and lmt_price > 0 else 1
+        )
 
         self._log(
             LogLevel.INFO,
