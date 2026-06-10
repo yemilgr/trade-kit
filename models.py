@@ -44,8 +44,9 @@ class Account:
     cash_balance: float = 0.0
     net_liquidation: float = 0.0
     buying_power: float = 0.0
+    daily_pnl: float = 0.0
     currency: str = "N/A"
-    
+
     def __str__(self) -> str:
         """Formatted string representation."""
         return (
@@ -53,7 +54,8 @@ class Account:
             f"Currency: {self.currency} | "
             f"Cash: ${self.cash_balance:,.2f} | "
             f"Net Liq: ${self.net_liquidation:,.2f} | "
-            f"Buying Power: ${self.buying_power:,.2f}"
+            f"Buying Power: ${self.buying_power:,.2f} | "
+            f"Daily P&L: ${self.daily_pnl:,.2f}"
         )
 
 @dataclass

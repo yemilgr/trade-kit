@@ -12,6 +12,7 @@ from ib_async import (
     StopOrder,
     AccountValue,
     PortfolioItem,
+    PnL,
     Ticker,
     Trade,
     Option,
@@ -59,6 +60,7 @@ class IBClient:
 
         # State
         self.account: Optional[Account] = None
+        self.daily_pnl: float = 0.0
         self.positions: Dict[str, Position] = {}
         self.quotes: Dict[str, Quote] = {}
         self.subscribed_symbols: set = set()
@@ -106,11 +108,17 @@ class IBClient:
             self.ib.updatePortfolioEvent += self._on_portfolio_update
             self.ib.positionEvent += self._on_position
             self.ib.orderStatusEvent += self._on_order_status
+            self.ib.pnlEvent += self._on_pnl
 
             # Request initial data
             # self.ib.managedAccounts()
             await self.update_account()
             await self.update_positions()
+
+            # Subscribe to real-time daily P&L for the account
+            accounts = self.ib.managedAccounts()
+            if accounts:
+                self.ib.reqPnL(accounts[0])
 
             return True
         except Exception as e:
@@ -158,6 +166,7 @@ class IBClient:
                 net_liquidation=float(net_liquidation),
                 cash_balance=float(cash_balance),
                 buying_power=float(account_dict.get("BuyingPower", "0")),
+                daily_pnl=self.daily_pnl,
                 currency=account_dict.get("Currency", "USD"),
             )
 
@@ -771,6 +780,14 @@ class IBClient:
         """Callback for position updates."""
         # Trigger full positions update
         self._log(LogLevel.DEBUG, "Position update received")
+
+    def _on_pnl(self, pnl: PnL):
+        """Callback for account daily P&L updates."""
+        self.daily_pnl = pnl.dailyPnL or 0.0
+        if self.account:
+            self.account.daily_pnl = self.daily_pnl
+            if self.on_account_update:
+                self.on_account_update(self.account)
 
     def _on_ticker_update(self, ticker: Ticker, symbol: str):
         """Callback for market data updates.

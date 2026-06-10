@@ -303,6 +303,9 @@ class TradingApp(App):
                 yield Static("BUYING PWR", classes="metric_label")
                 yield Static("--", id="account_bp", classes="metric_value")
             with Container(classes="metric_box"):
+                yield Static("DAILY P&L", classes="metric_label")
+                yield Static("--", id="account_daily_pnl", classes="metric_value")
+            with Container(classes="metric_box"):
                 yield Static("MODE", classes="metric_label")
                 mode = "PAPER" if self.config.is_paper_trading else "LIVE"
                 mode_class = (
@@ -404,6 +407,13 @@ class TradingApp(App):
             f"${account.net_liquidation:,.0f}"
         )
         self.query_one("#account_bp", Static).update(f"${account.buying_power:,.0f}")
+
+        pnl = account.daily_pnl
+        sign = "+" if pnl >= 0 else ""
+        pnl_style = "bold green" if pnl >= 0 else "bold red"
+        self.query_one("#account_daily_pnl", Static).update(
+            Text(f"{sign}${pnl:,.2f}", style=pnl_style)
+        )
 
     def on_positions_update(self, positions: list[Position]):
         self._positions = positions
