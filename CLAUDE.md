@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-A terminal UI application for Interactive Brokers trading, built with [Textual](https://textual.textualize.io/) and [ib_async](https://ib-async.readthedocs.io/). Supports stocks and options (including bracket orders with SL/TP).
+A terminal UI application for Interactive Brokers trading, built with [Textual](https://textual.textualize.io/) and [ib_async](https://ib-async.readthedocs.io/). Supports stocks and options (including bracket orders with SL/TP). Requires Python 3.12+.
 
-## Setup
+## Setup & Running
 
 ```bash
 python3 -m venv venv
@@ -14,12 +14,10 @@ source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 # Edit .env with your IB connection settings
-```
-
-Run the app:
-```bash
 python app.py
 ```
+
+The app can also be installed as the `otk` CLI entry point via `pip install -e .`.
 
 ## Environment Configuration (`.env`)
 
@@ -29,24 +27,57 @@ python app.py
 | `IB_PORT` | `4002` | 7497=paper TWS, 7496=live TWS, 4002=paper Gateway, 4001=live Gateway |
 | `IB_CLIENT_ID` | `1` | IB client ID |
 | `LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR |
-| `ORDER_TYPE` | `LMT` | MKT or LMT |
+| `ORDER_TYPE` | `LMT` | MKT or LMT (used for option orders) |
 | `SL_PERCENT` | *(unset)* | Stop loss % (e.g. `10` for 10%) |
 | `TP_PERCENT` | *(unset)* | Take profit % |
-| `BUDGET_PERCENT` | *(unset)* | % of account to allocate per trade |
+| `BUDGET_PERCENT` | *(unset)* | % of account cash to allocate per trade |
+| `NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
+
+Paper trading is detected by port: 4002 or 7497 → `IBConfig.is_paper_trading = True`.
 
 ## Architecture
 
-The codebase has three committed modules and relies on `app.py` and `opt_utils.py` which are in-progress (WIP commits):
+### Module responsibilities
 
-- **`models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `OrderSide`, `OrderType`, `LogLevel`
-- **`ib_config.py`** — `IBConfig` dataclass that loads from env vars. Also exposes `sl_percent()`, `tp_percent()`, `budget_percent()`, `order_type()`, `log_level()` as classmethods
-- **`ib_client.py`** — `IBClient` wraps `ib_async.IB`. All IB interaction goes through this class. Uses a callback pattern: set `on_log`, `on_account_update`, `on_positions_update`, `on_quote_update`, `on_order_update` before connecting
-- **`opt_utils.py`** *(not yet committed)* — Referenced by `ib_client.py` for `best_opt()` helper that selects the most appropriate option from a chain given a budget
-- **`app.py`** *(not yet committed)* — Textual TUI application entry point
+- **`models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`. No side effects.
+- **`ib_config.py`** — `IBConfig` dataclass loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()` and `number_of_strikes()` are instance methods.
+- **`ib_client.py`** — `IBClient` wraps `ib_async.IB`. All IB API calls go through here. Set the five callback attributes (`on_log`, `on_account_update`, `on_positions_update`, `on_quote_update`, `on_order_update`) before calling `connect()`.
+- **`opt_utils.py`** — `best_opt(options, budget)` selects the highest-scoring option from a chain using a weighted scoring function (greeks 40%, volume 40%, IV 20%). Filters on minimum volume (500), open interest (500), and max spread (10%).
+- **`app.py`** — `TradingApp(App)` is the Textual entry point. Wires `IBConfig` → `IBClient` → UI callbacks. All async actions use `@work(exclusive=True)`.
+- **`app.tcss`** — Textual CSS for the TUI layout.
 
-### Key design patterns
+### Data flow
 
-- All IB calls are `async`; `ib_async` uses an internal event loop
-- `IBClient` registers ib_async event handlers (`+=`) in `connect()` that fire callbacks to the UI layer
-- Options flow: `get_opt_chain()` fetches chain → filters by moneyness → requests market data with greeks (`genericTickList="100,101,106"`) → returns `List[Opt]`; then `place_opt_order()` selects best option via `best_opt()` and places a bracket order (main + optional SL + optional TP) with `transmit=False` on legs until the final order
-- Paper trading is detected by port number: 4002 = paper Gateway
+1. `TradingApp.__init__` creates `IBConfig.from_env()` and `IBClient(config)`, then assigns UI-update methods as callbacks on the client.
+2. On mount, `connect_to_ib()` calls `IBClient.connect()`, which registers `ib_async` event handlers (`+=`) and fires callbacks as IB pushes updates.
+3. Keyboard actions (e.g., `c` for call, `p` for put) push a modal `ModalScreen` for confirmation, then call the appropriate `IBClient` method in a `@work` thread.
+
+### Options order flow
+
+`action_order_call/put` → `get_opt_chain()` (fetches chain, filters by moneyness, requests greeks via `genericTickList="100,101,106"`, waits 2 s for population) → `place_opt_order()` → `best_opt()` selects contract → bracket order placed with `transmit=False` on parent/SL until the final leg.
+
+### TUI layout
+
+```
+statusbar          ← title + clock/mode
+account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | MODE | STATUS
+main_container
+  left_col
+    positions_panel  ← DataTable (row cursor; x/Enter closes selected position)
+    orders_panel     ← DataTable (append-only order activity log)
+  log_panel          ← scrollable activity log (last 40 of 1000 messages)
+Footer             ← key binding hints
+```
+
+### Keyboard shortcuts
+
+| Key | Action |
+|-----|--------|
+| `c` | Buy call option (opens modal) |
+| `p` | Buy put option (opens modal) |
+| `b` | Buy stock (opens modal) |
+| `s` | Sell stock (opens modal) |
+| `x` / `Enter` | Close selected position |
+| `r` | Reconnect to IB |
+| `l` | Clear activity log |
+| `q` | Quit |
