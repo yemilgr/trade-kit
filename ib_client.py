@@ -31,7 +31,7 @@ from models import (
     LogLevel,
     LogLevelValue,
 )
-from opt_utils import best_opt
+from opt_utils import best_opt, _num
 
 
 class IBClient:
@@ -603,8 +603,8 @@ class IBClient:
                     close=opt_ticker.close,
                     bid=opt_ticker.bid,
                     ask=opt_ticker.ask,
-                    volume=opt_ticker.volume
-                    or (
+                    volume=_num(opt_ticker.volume)
+                    or _num(
                         opt_ticker.callVolume if right == "C" else opt_ticker.putVolume
                     ),
                     delta=(
@@ -624,7 +624,7 @@ class IBClient:
                         if opt_ticker.modelGreeks
                         else opt_ticker.impliedVolatility or 0.0
                     ),
-                    open_interest=(
+                    open_interest=_num(
                         opt_ticker.callOpenInterest
                         if right == "C"
                         else opt_ticker.putOpenInterest
