@@ -13,6 +13,7 @@ MIN_OI = 0  # 0DTE: open interest is reported from the prior close and lags the
 MAX_SPREAD_PCT = 0.10  # 10% max spread...
 MAX_SPREAD_ABS = 0.05  # ...unless the absolute spread is tight (cheap options:
 # one tick is a large % even when the real cost is a couple of cents).
+MIN_ABS_DELTA = 0.3  # Reject far-OTM lottery tickets: require |delta| >= this.
 
 W_GREEKS = 0.5  # Weight for Greeks (delta is the directional bet -> dominates)
 W_VOL = 0.3  # Weight for volume (hard filter already enforces a liquidity floor)
@@ -81,6 +82,11 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
             continue
         if open_interest < MIN_OI:
             continue
+        # Directional floor: skip far-OTM options (and any whose delta is missing,
+        # since we can't confirm they clear the threshold). Works for calls (+) and
+        # puts (-) via abs().
+        if abs(_num(op.delta)) < MIN_ABS_DELTA:
+            continue
 
         if budget is not None:
             total_cost = op.ask * 100  # 100 shares per contract
@@ -134,9 +140,9 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
         # Delta target range: ATM-centered for max gamma + liquidity on a
         # directional intraday scalp.
         if opt_type == "C":  # CALL
-            delta_min, delta_max = 0.4, 0.6
+            delta_min, delta_max = 0.3, 0.5
         else:  # PUT
-            delta_min, delta_max = -0.6, -0.4
+            delta_min, delta_max = -0.5, -0.3
 
         # Delta score
         delta_score = normalize_in_range(delta, delta_min, delta_max)
