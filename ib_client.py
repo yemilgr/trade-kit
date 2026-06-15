@@ -482,16 +482,24 @@ class IBClient:
         # Step 1: Create and qualify the stock contract
         symbol = symbol.upper()
         right = right.upper()
-        stock = Stock(symbol, "SMART", "USD")
-        await self.ib.qualifyContractsAsync(stock)
-        self._log(
-            LogLevel.INFO, f"Qualified stock: {stock.symbol} (conId: {stock.conId})"
-        )
+        try:
+            stock = Stock(symbol, "SMART", "USD")
+            await self.ib.qualifyContractsAsync(stock)
+            self._log(
+                LogLevel.INFO, f"Qualified stock: {stock.symbol} (conId: {stock.conId})"
+            )
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to qualify stock {symbol}: {str(e)}")
+            return []
 
         # Get current stock price
-        [stock_ticker] = await self.ib.reqTickersAsync(stock)
-        ticker_current_price = stock_ticker.marketPrice()
-        self._log(LogLevel.INFO, f"Current price of {symbol}: {ticker_current_price}")
+        try:
+            [stock_ticker] = await self.ib.reqTickersAsync(stock)
+            ticker_current_price = stock_ticker.marketPrice()
+            self._log(LogLevel.INFO, f"Current price of {symbol}: {ticker_current_price}")
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to get stock price for {symbol}: {str(e)}")
+            return []
 
         # Step 2: Get option chains
         chains = await self.ib.reqSecDefOptParamsAsync(
