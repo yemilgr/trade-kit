@@ -484,6 +484,7 @@ class TradingApp(App):
                 right="C",
                 moneyness="OTM",
                 num_options=self.config.number_of_strikes(),
+                allow_0dte=self.config.allow_0dte(),
             )
             await self.client.place_opt_order(
                 option_chain=chain, action="BUY", order_type=order_type, budget=budget
@@ -504,6 +505,7 @@ class TradingApp(App):
                 right="P",
                 moneyness="OTM",
                 num_options=self.config.number_of_strikes(),
+                allow_0dte=self.config.allow_0dte(),
             )
             await self.client.place_opt_order(
                 option_chain=chain, action="BUY", order_type=order_type, budget=budget

@@ -464,6 +464,7 @@ class IBClient:
         right: str = "C",
         moneyness: str = "OTM",
         num_options: int = 10,
+        allow_0dte: bool = True,
     ) -> List[Opt]:
         """Retrieve options chain for a given stock symbol.
 
@@ -472,6 +473,8 @@ class IBClient:
             right (str): Option right, either "c" for calls or "p" for puts.
             moneyness (str): "ITM", "OTM", or "ALL" to filter options.
             num_options (int): Number of options to retrieve.
+            allow_0dte (bool): If False, skip the same-day (0DTE) expiration and
+                use the next available one.
         Returns:
             List[Opt]: List of options contracts with details.
         """
@@ -521,7 +524,19 @@ class IBClient:
         self._log(LogLevel.INFO, f"Using option chain from exchange: {chain.exchange}")
 
         # Step 3: Select expiration (first available, usually nearest)
-        expiration = sorted(chain.expirations)[0]
+        expirations = sorted(chain.expirations)
+        if not allow_0dte:
+            # Expirations are "YYYYMMDD" strings; lexicographic > today drops the
+            # same-day (0DTE) expiration and any already-expired dates.
+            today = datetime.now().strftime("%Y%m%d")
+            expirations = [e for e in expirations if e > today]
+            if not expirations:
+                self._log(
+                    LogLevel.ERROR,
+                    f"No expirations available after excluding 0DTE for {symbol}",
+                )
+                return []
+        expiration = expirations[0]
         self._log(LogLevel.INFO, f"Selected expiration: {expiration}")
 
         # Step 4: Filter strikes based on moneyness

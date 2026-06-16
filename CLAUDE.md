@@ -32,6 +32,7 @@ The app can also be installed as the `otk` CLI entry point via `pip install -e .
 | `TP_PERCENT` | *(unset)* | Take profit % |
 | `BUDGET_PERCENT` | *(unset)* | % of account cash to allocate per trade |
 | `NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
+| `ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
 
 Paper trading is detected by port: 4002 or 7497 → `IBConfig.is_paper_trading = True`.
 
@@ -54,7 +55,7 @@ Paper trading is detected by port: 4002 or 7497 → `IBConfig.is_paper_trading =
 
 ### Options order flow
 
-`action_order_call/put` → `get_opt_chain()` (fetches chain, filters by moneyness, requests greeks via `genericTickList="100,101,106"`, waits 2 s for population) → `place_opt_order()` → `best_opt()` selects contract → bracket order placed with `transmit=False` on parent/SL until the final leg.
+`action_order_call/put` → `get_opt_chain()` (fetches chain, selects expiration — nearest, or next-after-today when `allow_0dte=False` — filters by moneyness, requests greeks via `genericTickList="100,101,106"`, waits 2 s for population) → `place_opt_order()` → `best_opt()` selects contract → bracket order placed with `transmit=False` on parent/SL until the final leg.
 
 ### TUI layout
 

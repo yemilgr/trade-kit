@@ -104,6 +104,18 @@ class IBConfig:
         except TypeError or ValueError:
             return 20
 
+    def allow_0dte(self) -> bool:
+        """Whether same-day expiration (0DTE) options are allowed.
+
+        Returns:
+            bool: True if 0DTE options may be selected (default), False to skip
+                today's expiration and use the next available one.
+        """
+        value = os.getenv("ALLOW_0DTE")
+        if value is None:
+            return True
+        return value.strip().lower() in ("true", "1", "yes", "on")
+
     @classmethod
     def log_level(cls) -> str:
         """Load log level from environment variables.
