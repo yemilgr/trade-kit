@@ -411,8 +411,12 @@ class TradingApp(App):
         pnl = account.daily_pnl
         sign = "+" if pnl >= 0 else ""
         pnl_style = "bold green" if pnl >= 0 else "bold red"
+        # Percent vs. prior-close (start-of-day) equity, matching IBKR's
+        # "Since prior Close": start equity = current net liq - today's P&L.
+        prior_equity = account.net_liquidation - pnl
+        pct = pnl / prior_equity * 100 if prior_equity else 0.0
         self.query_one("#account_daily_pnl", Static).update(
-            Text(f"{sign}${pnl:,.2f}", style=pnl_style)
+            Text(f"{sign}${pnl:,.2f} ({sign}{pct:.2f}%)", style=pnl_style)
         )
 
     def on_positions_update(self, positions: list[Position]):

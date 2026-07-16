@@ -319,6 +319,20 @@ class IBClient:
             )
             return None
 
+    def daily_loss_limit_reached(self) -> bool:
+        """True if today's P&L loss has hit the configured daily-loss cap.
+
+        Compares IB's streamed daily P&L (realized + unrealized) against
+        net_liquidation * DAILY_LOSS_PERCENT/100. Disabled (returns False)
+        when the percent is unset or account/net-liq is unavailable, so
+        behavior is unchanged unless the user opts in.
+        """
+        pct = self.config.daily_loss_percent()
+        if not pct or not self.account or self.account.net_liquidation <= 0:
+            return False
+        limit = self.account.net_liquidation * (pct / 100)
+        return self.daily_pnl <= -limit
+
     async def place_order(
         self, symbol: str, side: OrderSide, quantity: int
     ) -> Optional[Order]:
@@ -338,6 +352,14 @@ class IBClient:
 
         if quantity <= 0:
             self._log(LogLevel.ERROR, "Quantity must be positive")
+            return None
+
+        if side == OrderSide.BUY and self.daily_loss_limit_reached():
+            self._log(
+                LogLevel.WARNING,
+                f"Daily loss limit reached (day P&L {self.daily_pnl:.2f}); "
+                f"blocking new BUY orders",
+            )
             return None
 
         try:
@@ -672,6 +694,14 @@ class IBClient:
         """
         if not self.connected:
             self._log(LogLevel.ERROR, "Not connected to IB")
+            return {}
+
+        if action.upper() == "BUY" and self.daily_loss_limit_reached():
+            self._log(
+                LogLevel.WARNING,
+                f"Daily loss limit reached (day P&L {self.daily_pnl:.2f}); "
+                f"blocking new BUY orders",
+            )
             return {}
 
         option = best_opt(options=option_chain, budget=budget)

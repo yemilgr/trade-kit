@@ -85,6 +85,19 @@ class IBConfig:
         except TypeError or ValueError:
             return None
 
+    @classmethod
+    def daily_loss_percent(cls) -> int | None:
+        """Load daily loss limit percentage (% of net liquidation) from env.
+
+        Returns:
+            int | None: Daily loss limit percentage, or None if unset/invalid
+                (in which case the daily loss guard is disabled).
+        """
+        try:
+            return int(os.getenv("DAILY_LOSS_PERCENT"))
+        except TypeError or ValueError:
+            return None
+
     def order_type(self) -> str:
         """Load order type from environment variables.
 

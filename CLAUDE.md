@@ -31,6 +31,7 @@ The app can also be installed as the `otk` CLI entry point via `pip install -e .
 | `SL_PERCENT` | *(unset)* | Stop loss % (e.g. `10` for 10%) |
 | `TP_PERCENT` | *(unset)* | Take profit % |
 | `BUDGET_PERCENT` | *(unset)* | % of account cash to allocate per trade |
+| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (buy call/put/stock) are blocked; closes/sells are never blocked. Unset = disabled |
 | `NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
 | `ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
 
