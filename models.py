@@ -66,6 +66,7 @@ class Position:
     localSymbol: str
     quantity: float
     avg_cost: float
+    con_id: int = 0
     market_price: float = 0.0
     market_value: float = 0.0
     unrealized_pnl: float = 0.0

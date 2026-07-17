@@ -13,11 +13,14 @@ from ib_async import (
     AccountValue,
     PortfolioItem,
     PnL,
+    PnLSingle,
     Ticker,
     Trade,
     Option,
     OptionChain,
 )
+
+from ib_async.util import UNSET_DOUBLE
 
 from ib_config import IBConfig
 from models import (
@@ -61,9 +64,10 @@ class IBClient:
         # State
         self.account: Optional[Account] = None
         self.daily_pnl: float = 0.0
-        self.positions: Dict[str, Position] = {}
+        self.positions: Dict[int, Position] = {}
         self.quotes: Dict[str, Quote] = {}
         self.subscribed_symbols: set = set()
+        self._pnl_single_conids: set = set()
 
     def _log(self, level: LogLevel, message: str):
         """Internal logging method.
@@ -103,12 +107,18 @@ class IBClient:
 
             self.ib.reqMarketDataType(1)  # 1 = Live (Real) Market Data
 
+            # IB's disconnect() clears all wrapper-side subscription state, so
+            # our own PnLSingle bookkeeping must be reset too or a reconnect
+            # will hit "assert key not in pnlSingleKey2ReqId" in reqPnLSingle.
+            self._pnl_single_conids = set()
+
             # Set up event handlers
             self.ib.accountSummaryEvent += self._on_account_summary
             self.ib.updatePortfolioEvent += self._on_portfolio_update
             self.ib.positionEvent += self._on_position
             self.ib.orderStatusEvent += self._on_order_status
             self.ib.pnlEvent += self._on_pnl
+            self.ib.pnlSingleEvent += self._on_pnl_single
 
             # Request initial data
             # self.ib.managedAccounts()
@@ -184,6 +194,24 @@ class IBClient:
         try:
             portfolio_items: List[PortfolioItem] = self.ib.portfolio()
 
+            accounts = self.ib.managedAccounts()
+            account = accounts[0] if accounts else ""
+            current_con_ids = {item.contract.conId for item in portfolio_items}
+
+            # Account Updates (which feeds ib.portfolio()) is throttled by
+            # TWS/Gateway and only refreshes market value every few minutes
+            # unless a fill happens. reqPnLSingle is a dedicated live P&L
+            # stream per position (like reqPnL is for the whole account), so
+            # subscribe/unsubscribe it here to keep position P&L real-time.
+            if account:
+                for con_id in current_con_ids - self._pnl_single_conids:
+                    self.ib.reqPnLSingle(account, "", con_id)
+                    self._pnl_single_conids.add(con_id)
+
+                for con_id in self._pnl_single_conids - current_con_ids:
+                    self.ib.cancelPnLSingle(account, "", con_id)
+                    self._pnl_single_conids.discard(con_id)
+
             self.positions.clear()
             positions_list = []
 
@@ -191,6 +219,7 @@ class IBClient:
                 position = Position(
                     symbol=item.contract.symbol,
                     localSymbol=item.contract.localSymbol,
+                    con_id=item.contract.conId,
                     quantity=item.position,
                     avg_cost=item.averageCost,
                     market_price=item.marketPrice,
@@ -198,7 +227,7 @@ class IBClient:
                     unrealized_pnl=item.unrealizedPNL,
                     realized_pnl=item.realizedPNL,
                 )
-                self.positions[position.symbol] = position
+                self.positions[position.con_id] = position
                 positions_list.append(position)
 
             if self.on_positions_update:
@@ -841,6 +870,30 @@ class IBClient:
             self.account.daily_pnl = self.daily_pnl
             if self.on_account_update:
                 self.on_account_update(self.account)
+
+    def _on_pnl_single(self, pnl: PnLSingle):
+        """Callback for real-time per-position P&L updates."""
+        position = self.positions.get(pnl.conId)
+        if not position:
+            return
+
+        # IB marks fields it hasn't populated for this tick either as NaN or
+        # as the UNSET_DOUBLE sentinel (sys.float_info.max) rather than
+        # omitting them, so both must be filtered out or a field like
+        # realizedPnL (which doesn't change every tick) intermittently
+        # overwrites the real P&L with ~1.8e308.
+        def _is_set(value: float) -> bool:
+            return value == value and value != UNSET_DOUBLE
+
+        if _is_set(pnl.unrealizedPnL):
+            position.unrealized_pnl = pnl.unrealizedPnL
+        if _is_set(pnl.realizedPnL):
+            position.realized_pnl = pnl.realizedPnL
+        if _is_set(pnl.value):
+            position.market_value = pnl.value
+
+        if self.on_positions_update:
+            self.on_positions_update(list(self.positions.values()))
 
     def _on_ticker_update(self, ticker: Ticker, symbol: str):
         """Callback for market data updates.
