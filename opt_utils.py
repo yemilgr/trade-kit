@@ -20,35 +20,6 @@ W_VOL = 0.3  # Weight for volume (hard filter already enforces a liquidity floor
 W_IV = 0.2  # Weight for implied volatility
 
 
-def _num(value, default: float = 0.0) -> float:
-    """Return a valid float, or `default` if value is None / NaN / non-numeric.
-
-    IB (via ib_async) returns NaN for fields it has no data for. NaN is a float
-    that silently breaks comparisons (``nan < x`` is False) and max(), so every
-    number coming off a ticker must be sanitized before use.
-    """
-    if isinstance(value, (int, float)) and not isnan(value):
-        return float(value)
-    return default
-
-
-def normalize_in_range(value, min_value: float, max_value: float) -> float:
-    """Score 0–1, best in the middle of [min_val, max_val]."""
-    range_val = max_value - min_value
-    if range_val <= 0:
-        return 0.0
-
-    if value < min_value or value > max_value:
-        dist_out = min(abs(value - min_value), abs(value - max_value))
-        score = 1 - (dist_out / range_val)
-        return max(score, 0.0)
-
-    center = (min_value + max_value) / 2
-    dist_center = abs(value - center)
-    score = 1 - (dist_center / (range_val / 2))
-    return max(score, 0.0)
-
-
 def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
     """
     options: list of Opt, each with:
@@ -163,3 +134,32 @@ def best_opt(options: List[Opt], budget: Optional[float] = None) -> Opt | None:
             best_option = op
 
     return best_option
+
+def _num(value, default: float = 0.0) -> float:
+    """Return a valid float, or `default` if value is None / NaN / non-numeric.
+
+    IB (via ib_async) returns NaN for fields it has no data for. NaN is a float
+    that silently breaks comparisons (``nan < x`` is False) and max(), so every
+    number coming off a ticker must be sanitized before use.
+    """
+    if isinstance(value, (int, float)) and not isnan(value):
+        return float(value)
+    return default
+
+
+def normalize_in_range(value, min_value: float, max_value: float) -> float:
+    """Score 0–1, best in the middle of [min_val, max_val]."""
+    range_val = max_value - min_value
+    if range_val <= 0:
+        return 0.0
+
+    if value < min_value or value > max_value:
+        dist_out = min(abs(value - min_value), abs(value - max_value))
+        score = 1 - (dist_out / range_val)
+        return max(score, 0.0)
+
+    center = (min_value + max_value) / 2
+    dist_center = abs(value - center)
+    score = 1 - (dist_center / (range_val / 2))
+    return max(score, 0.0)
+
