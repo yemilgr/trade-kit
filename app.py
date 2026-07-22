@@ -303,6 +303,9 @@ class TradingApp(App):
                 yield Static("BUYING PWR", classes="metric_label")
                 yield Static("--", id="account_bp", classes="metric_value")
             with Container(classes="metric_box"):
+                yield Static("LOSS LIMIT", classes="metric_label")
+                yield Static("--", id="account_loss_limit", classes="metric_value")
+            with Container(classes="metric_box"):
                 yield Static("DAILY P&L", classes="metric_label")
                 yield Static("--", id="account_daily_pnl", classes="metric_value")
             with Container(classes="metric_box"):
@@ -410,7 +413,7 @@ class TradingApp(App):
 
         pnl = account.daily_pnl
         sign = "+" if pnl >= 0 else ""
-        pnl_style = "bold green" if pnl >= 0 else "bold red"
+        pnl_style = "bold lime" if pnl >= 0 else "bold red"
         # Percent vs. prior-close (start-of-day) equity, matching IBKR's
         # "Since prior Close": start equity = current net liq - today's P&L.
         prior_equity = account.net_liquidation - pnl
@@ -419,6 +422,18 @@ class TradingApp(App):
             Text(f"{sign}${pnl:,.2f} ({sign}{pct:.2f}%)", style=pnl_style)
         )
 
+        loss_pct = self.config.daily_loss_percent()
+        loss_limit_widget = self.query_one("#account_loss_limit", Static)
+        if loss_pct:
+            limit = account.net_liquidation * (loss_pct / 100)
+            reached = self.client.daily_loss_limit_reached()
+            limit_style = "bold red" if reached else "bold white"
+            loss_limit_widget.update(
+                Text(f"${limit:,.0f} ({loss_pct}%)", style=limit_style)
+            )
+        else:
+            loss_limit_widget.update(Text("OFF", style="dim"))
+
     def on_positions_update(self, positions: list[Position]):
         self._positions = positions
         table = self.query_one("#positions_table", DataTable)
@@ -426,7 +441,7 @@ class TradingApp(App):
         for pos in positions:
             pnl = pos.total_pnl
             pnl_pct = pos.total_pnl_percentage()
-            pnl_style = "bold green" if pnl >= 0 else "bold red"
+            pnl_style = "bold lime" if pnl >= 0 else "bold red"
             sign = "+" if pnl >= 0 else ""
             table.add_row(
                 pos.localSymbol or pos.symbol,
