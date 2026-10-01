@@ -9,15 +9,11 @@ A terminal UI application for Interactive Brokers trading, built with [Textual](
 ## Setup & Running
 
 ```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+uv sync
 cp .env.example .env
 # Edit .env with your IB connection settings
-python app.py
+uv run app.py
 ```
-
-The app can also be installed as the `otk` CLI entry point via `pip install -e .`.
 
 ## Environment Configuration (`.env`)
 
@@ -41,10 +37,12 @@ Paper trading is detected by port: 4002 or 7497 → `IBConfig.is_paper_trading =
 
 ### Module responsibilities
 
-- **`models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`. No side effects.
-- **`ib_config.py`** — `IBConfig` dataclass loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()` and `number_of_strikes()` are instance methods.
-- **`ib_client.py`** — `IBClient` wraps `ib_async.IB`. All IB API calls go through here. Set the five callback attributes (`on_log`, `on_account_update`, `on_positions_update`, `on_quote_update`, `on_order_update`) before calling `connect()`.
-- **`opt_utils.py`** — `best_opt(options, budget)` selects the highest-scoring option from a chain using a weighted scoring function (greeks 40%, volume 40%, IV 20%). Filters on minimum volume (500), open interest (500), and max spread (10%).
+`app.py` (entry point) and `app.tcss` stay at the root; all other modules live in the `src/` package. `app.py` imports them as `from src.<module> import ...`; modules inside `src/` use relative imports (`from .models import ...`).
+
+- **`src/models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`. No side effects.
+- **`src/ib_config.py`** — `IBConfig` dataclass loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()` and `number_of_strikes()` are instance methods.
+- **`src/ib_client.py`** — `IBClient` wraps `ib_async.IB`. All IB API calls go through here. Set the five callback attributes (`on_log`, `on_account_update`, `on_positions_update`, `on_quote_update`, `on_order_update`) before calling `connect()`.
+- **`src/opt_utils.py`** — `best_opt(options, budget)` selects the highest-scoring option from a chain using a weighted scoring function (greeks 40%, volume 40%, IV 20%). Filters on minimum volume (500), open interest (500), and max spread (10%).
 - **`app.py`** — `TradingApp(App)` is the Textual entry point. Wires `IBConfig` → `IBClient` → UI callbacks. All async actions use `@work(exclusive=True)`.
 - **`app.tcss`** — Textual CSS for the TUI layout.
 

@@ -17,9 +17,9 @@ from textual.binding import Binding
 from textual.screen import ModalScreen
 from textual import work
 
-from ib_config import IBConfig
-from ib_client import IBClient
-from models import Account, Position, Order, OrderSide, LogMessage, LogLevel
+from src.ib_config import IBConfig
+from src.ib_client import IBClient
+from src.models import Account, Position, Order, OrderSide, LogMessage, LogLevel
 
 
 class ConfirmOptionOrderScreen(ModalScreen[bool]):

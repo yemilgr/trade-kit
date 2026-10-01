@@ -1,4 +1,4 @@
-from models import Opt
+from .models import Opt
 from typing import List, Optional
 from statistics import mean
 from math import inf, isnan

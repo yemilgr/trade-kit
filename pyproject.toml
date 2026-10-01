@@ -1,10 +1,6 @@
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
 [project]
-name = "option-trade-kit"
-dynamic = ["version"]
+name = "trade-kit"
+version = "0.1.0"
 description = 'Options Trading Kit '
 readme = "README.md"
 requires-python = ">=3.12"
@@ -13,37 +9,15 @@ keywords = []
 authors = [
   { name = "Yemil Godinez", email = "yemilgr@gmail.com" },
 ]
-classifiers = [
-  "Development Status :: 4 - Beta",
-  "Programming Language :: Python",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.13",
-  "Programming Language :: Python :: 3.14", 
-  "Programming Language :: Python :: Implementation :: CPython",
-  "Programming Language :: Python :: Implementation :: PyPy",
-]
+
 dependencies = [
   "textual>=6.6.0",
+  "rich>=13.0.0",
   "ib_async>=2.0.1",
   "python-dotenv>=1.2.1",
   "pandas>=2.3.3",
   "numpy>=2.3.5"
 ]
 
-[tool.hatch.version]
-path = "__about__.py"
-
-[tool.hatch.build.targets.wheel]
-packages = ["."]
-only-include = [
-  "__about__.py",
-  "app.py",
-  "ib_client.py",
-  "ib_config.py",
-  "models.py",
-  "opt_utils.py",
-  "app.tcss",
-]
-
-[project.scripts]
-otk = "app:main"
+[tool.uv]
+package = false

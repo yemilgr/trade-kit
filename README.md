@@ -13,7 +13,7 @@ A simple, safety-focused terminal UI application for Interactive Brokers trading
 
 ## Prerequisites
 
-1. **Python 3.11+** installed
+1. **Python 3.12+** installed
 2. **Interactive Brokers TWS or IB Gateway** running locally
 3. **Paper Trading Account** (recommended for initial use)
 
@@ -21,15 +21,11 @@ A simple, safety-focused terminal UI application for Interactive Brokers trading
 
 1. Clone or download this repository
 
-2. Create a virtual environment:
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
+2. Install [uv](https://docs.astral.sh/uv/) if you don't have it
 
-3. Install dependencies:
+3. Install dependencies (creates `.venv/` automatically):
    ```bash
-   pip install -r requirements.txt
+   uv sync
    ```
 
 4. Configure your connection:
@@ -62,7 +58,7 @@ IB_CLIENT_ID=1
 Run the application:
 
 ```bash
-python app.py
+uv run app.py
 ```
 
 ### Keyboard Shortcuts
@@ -97,10 +93,14 @@ python app.py
 ```
 trading_tui/
 ├── app.py           # Main Textual TUI application
-├── ib_client.py     # Interactive Brokers client wrapper
-├── models.py        # Data models (Account, Position, Quote, etc.)
-├── config.py        # Configuration loader
-├── requirements.txt # Python dependencies
+├── app.tcss         # Textual CSS layout
+├── src/
+│   ├── ib_client.py # Interactive Brokers client wrapper
+│   ├── ib_config.py # Configuration loader
+│   ├── models.py    # Data models (Account, Position, Quote, etc.)
+│   └── opt_utils.py # Option selection scoring
+├── pyproject.toml   # Project metadata and dependencies
+├── uv.lock          # Locked dependency versions
 ├── .env.example     # Example environment configuration
 └── README.md        # This file
 ```

@@ -22,8 +22,8 @@ from ib_async import (
 
 from ib_async.util import UNSET_DOUBLE
 
-from ib_config import IBConfig
-from models import (
+from .ib_config import IBConfig
+from .models import (
     Account,
     Position,
     Quote,
@@ -34,7 +34,7 @@ from models import (
     LogLevel,
     LogLevelValue,
 )
-from opt_utils import best_opt, _num
+from .opt_utils import best_opt, _num
 
 
 class IBClient:

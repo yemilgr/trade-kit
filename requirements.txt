@@ -1,6 +1,0 @@
-textual>=6.6.0
-rich>=13.0.0
-ib_async>=2.0.1
-python-dotenv>=1.2.1
-pandas>=2.3.3
-numpy>=2.3.5
