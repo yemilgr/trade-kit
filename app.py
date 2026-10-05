@@ -1,5 +1,7 @@
 """Main Textual TUI application for Interactive Brokers trading."""
 
+import argparse
+import asyncio
 from datetime import datetime
 from rich.text import Text
 from textual.app import App, ComposeResult
@@ -27,7 +29,19 @@ from src.models import (
     OrderSide,
     LogMessage,
     LogLevel,
+    Signal,
+    SignalAction,
+    SignalFeedStatus,
 )
+from src.telegram_config import TelegramConfig
+from src import telegram_feed
+from src.telegram_feed import TelegramFeed
+
+SIGNAL_STYLES = {
+    SignalAction.OPEN: "bold #00ff41",
+    SignalAction.PARTIAL_CLOSE: "bold #ffaa00",
+    SignalAction.CLOSE: "bold #ff4444",
+}
 
 
 class ConfirmOptionOrderScreen(ModalScreen[bool]):
@@ -136,7 +150,9 @@ class ConfirmStockOrderScreen(ModalScreen[tuple[bool, str, int | None]]):
         Binding("enter", "confirm_order", "Confirm", priority=True),
     ]
 
-    def __init__(self, direction: Direction, budget: float | None, budget_pct: int | None):
+    def __init__(
+        self, direction: Direction, budget: float | None, budget_pct: int | None
+    ):
         super().__init__()
         self.direction = direction
         self.budget = budget
@@ -154,7 +170,9 @@ class ConfirmStockOrderScreen(ModalScreen[tuple[bool, str, int | None]]):
             placeholder = "e.g. 100"
 
         with Container(id="confirm_stock_dialog"):
-            yield Static(f"-- OPEN {self.direction.value} STOCK --", id="confirm_stock_title")
+            yield Static(
+                f"-- OPEN {self.direction.value} STOCK --", id="confirm_stock_title"
+            )
             yield Rule()
             yield Label("SYMBOL:", classes="input_label")
             yield Input(id="stock_symbol", placeholder="e.g. AAPL")
@@ -165,7 +183,9 @@ class ConfirmStockOrderScreen(ModalScreen[tuple[bool, str, int | None]]):
             with Horizontal(id="confirm_stock_buttons"):
                 variant = "success" if self.direction is Direction.LONG else "error"
                 yield Button(
-                    f"OPEN {self.direction.value}", variant=variant, id="confirm_stock_yes"
+                    f"OPEN {self.direction.value}",
+                    variant=variant,
+                    id="confirm_stock_yes",
                 )
                 yield Button("CANCEL", id="confirm_stock_no")
 
@@ -252,7 +272,9 @@ class ConfirmClosePositionScreen(ModalScreen[bool]):
             yield Label(f"P&L:      {sign}{pnl:,.2f}", classes="dialog_info")
             yield Rule()
             with Horizontal(id="close_pos_buttons"):
-                yield Button(f"{action} {qty:,.0f}", variant="error", id="close_pos_confirm")
+                yield Button(
+                    f"{action} {qty:,.0f}", variant="error", id="close_pos_confirm"
+                )
                 yield Button("CANCEL", id="close_pos_cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -298,6 +320,13 @@ class TradingApp(App):
         self.client.on_positions_update = self.on_positions_update
         self.client.on_order_update = self.on_order_update
 
+        self.signals: list[Signal] = []  # newest first
+        self.max_signals = 200
+        self.feed = TelegramFeed(TelegramConfig.from_env())
+        self.feed.on_log = self.on_log
+        self.feed.on_signal = self.on_signal
+        self.feed.on_status = self.on_signal_feed_status
+
     def compose(self) -> ComposeResult:
         # Top status bar (Bloomberg orange bar)
         with Horizontal(id="statusbar"):
@@ -341,7 +370,7 @@ class TradingApp(App):
                     classes="metric_value status_disconnected",
                 )
 
-        # Main content: left (positions + orders) | right (log)
+        # Main content: left (positions + orders) | right (log over signals)
         with Horizontal(id="main_container"):
             with Vertical(id="left_col"):
                 with Container(id="positions_panel", classes="panel"):
@@ -366,9 +395,19 @@ class TradingApp(App):
                     )
                     yield orders_table
 
-            with ScrollableContainer(id="log_panel", classes="panel"):
-                yield Static("ACTIVITY LOG", classes="panel_title")
-                yield Static("", id="logs_content")
+            with Vertical(id="right_col"):
+                with ScrollableContainer(id="log_panel", classes="panel"):
+                    yield Static("ACTIVITY LOG", classes="panel_title")
+                    yield Static("", id="logs_content")
+
+                with Container(id="signals_panel", classes="panel"):
+                    yield Static(
+                        self.signals_title(self.feed.status),
+                        id="signals_title",
+                        classes="panel_title",
+                    )
+                    with ScrollableContainer(id="signals_scroll"):
+                        yield Static("", id="signals_content")
 
         yield Footer()
 
@@ -377,6 +416,7 @@ class TradingApp(App):
         self.update_clock()
         self.log_config_source()
         self.connect_to_ib()
+        self.start_signal_feed()
 
     def log_config_source(self):
         if ENV_FILE:
@@ -397,6 +437,10 @@ class TradingApp(App):
     async def connect_to_ib(self):
         connected = await self.client.connect()
         self.update_connection_status(connected)
+
+    @work(group="telegram", exclusive=True)
+    async def start_signal_feed(self):
+        await self.feed.start()
 
     def update_connection_status(self, connected: bool):
         status = self.query_one("#connection_status", Static)
@@ -429,6 +473,28 @@ class TradingApp(App):
                 lines.append(f"[white]{time_str} INFO {text}[/white]")
 
         self.query_one("#logs_content", Static).update("\n".join(lines))
+
+    @staticmethod
+    def signals_title(status: SignalFeedStatus) -> str:
+        return f"SIGNALS · TELEGRAM — {status.value}"
+
+    def on_signal_feed_status(self, status: SignalFeedStatus):
+        self.query_one("#signals_title", Static).update(self.signals_title(status))
+
+    def on_signal(self, signal: Signal):
+        self.signals.insert(0, signal)
+        del self.signals[self.max_signals :]
+
+        lines = Text()
+        for i, sig in enumerate(self.signals):
+            if i:
+                lines.append("\n")
+            lines.append(sig.timestamp.strftime("%H:%M:%S"), style="dim")
+            lines.append(f"  {sig.action.label:<13}", style=SIGNAL_STYLES[sig.action])
+            lines.append(f"  {sig.instrument.upper() or '?':<7}  ", style="bold white")  # type: ignore
+            lines.append(f"[{sig.chat_title}]: ", style="#888888")
+            lines.append(sig.text)
+        self.query_one("#signals_content", Static).update(lines)
 
     def on_account_update(self, account: Account):
         self.query_one("#account_id", Static).update(account.account_id)
@@ -581,11 +647,32 @@ class TradingApp(App):
             await self.client.close_position(position)
 
     async def action_quit(self):
+        await self.feed.stop()
         await self.client.disconnect()
         self.exit()
 
 
 def main():
+    parser = argparse.ArgumentParser(prog="trade-kit")
+    parser.add_argument(
+        "--telegram-login",
+        action="store_true",
+        help="Log in to Telegram on the terminal and save the session",
+    )
+    parser.add_argument(
+        "--telegram-chats",
+        action="store_true",
+        help="List your Telegram chats and their IDs (for TG_CHATS)",
+    )
+    args = parser.parse_args()
+
+    if args.telegram_login:
+        asyncio.run(telegram_feed.login(TelegramConfig.from_env()))
+        return
+    if args.telegram_chats:
+        asyncio.run(telegram_feed.list_chats(TelegramConfig.from_env()))
+        return
+
     app = TradingApp()
     app.run()
 

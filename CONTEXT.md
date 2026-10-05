@@ -37,3 +37,17 @@ _Avoid_: OCO, attached orders
 
 **Daily Loss Limit**:
 The day's loss threshold, as a percentage of net liquidation, beyond which Opens (long or short) are refused. Closes are never refused.
+
+### Signals
+
+**Signal**:
+A message from a watched Telegram chat that the classifier recognised as someone else announcing a trade. A Signal is information only: it never places, sizes or closes anything in the account.
+_Avoid_: Alert, call (ambiguous with call options), trade
+
+**Signal Action**:
+What a Signal announces: *open*, *partial close* or *close*. These describe the announcer's trade, not the trader's own Open or Close.
+_Avoid_: Open, Close (reserved for the trader's own actions)
+
+**Watched Chat**:
+A Telegram group or channel whose new messages are read and classified for Signals.
+_Avoid_: Feed, source

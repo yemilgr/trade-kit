@@ -104,7 +104,7 @@ Screen {
 
 /* ---- Orders ---- */
 #orders_panel {
-    height: 10;
+    height: 1fr;
 }
 
 #orders_table {
@@ -112,16 +112,36 @@ Screen {
     background: #000000;
 }
 
-/* ---- Activity Log ---- */
-#log_panel {
+/* ---- Right Column: activity log over signals ---- */
+#right_col {
     width: 35%;
     height: 100%;
+}
+
+/* ---- Activity Log ---- */
+#log_panel {
+    height: 1fr;
     background: #020202;
 }
 
 #logs_content {
     padding: 0 1;
     color: #aaaaaa;
+}
+
+/* ---- Signals (Telegram) ---- */
+#signals_panel {
+    height: 1fr;
+    background: #020202;
+}
+
+#signals_scroll {
+    height: 1fr;
+}
+
+#signals_content {
+    padding: 0 1;
+    color: #e0e0e0;
 }
 
 /* ---- DataTable ---- */

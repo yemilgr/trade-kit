@@ -1,7 +1,7 @@
 [project]
 name = "trade-kit"
-version = "0.1.0"
-description = 'Options Trading Kit '
+version = "1.0.0"
+description = 'Trading Kit Console'
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -16,7 +16,9 @@ dependencies = [
   "ib_async>=2.0.1",
   "python-dotenv>=1.2.1",
   "pandas>=2.3.3",
-  "numpy>=2.3.5"
+  "numpy>=2.3.5",
+  "telethon>=1.45.0",
+  "typesafe-sdk>=0.7.2",
 ]
 
 [tool.uv]

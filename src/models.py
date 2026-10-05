@@ -230,3 +230,37 @@ class LogMessage:
     def style_class(self) -> str:
         """CSS class name for styling based on log level."""
         return f"log-{self.level.value.lower()}"
+
+
+class SignalAction(Enum):
+    """What a Signal announces about someone else's trade (never our own Open/Close)."""
+    OPEN = "open"
+    PARTIAL_CLOSE = "partial_close"
+    CLOSE = "close"
+
+    @property
+    def label(self) -> str:
+        """Upper-case display label, e.g. "PARTIAL CLOSE"."""
+        return self.value.replace("_", " ").upper()
+
+
+class SignalFeedStatus(Enum):
+    """State of the Telegram Signal feed, shown in the Signals panel title."""
+    CONNECTING = "CONNECTING"
+    LISTENING = "LISTENING"
+    DISABLED = "DISABLED"
+    NOT_LOGGED_IN = "NOT LOGGED IN"
+    OFFLINE = "OFFLINE"
+
+
+@dataclass
+class Signal:
+    """A Watched Chat message classified as a trade announcement. Information only."""
+
+    timestamp: datetime
+    chat_title: str
+    sender_name: str
+    text: str
+    action: SignalAction
+    instrument: Optional[str]  # "options", "shares" or None if unknown
+    probability: float
