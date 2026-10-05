@@ -19,7 +19,15 @@ from textual import work
 
 from src.ib_config import ENV_FILE, IBConfig, config_dir
 from src.ib_client import IBClient
-from src.models import Account, Position, Order, OrderSide, LogMessage, LogLevel
+from src.models import (
+    Account,
+    Direction,
+    Position,
+    Order,
+    OrderSide,
+    LogMessage,
+    LogLevel,
+)
 
 
 class ConfirmOptionOrderScreen(ModalScreen[bool]):
@@ -94,8 +102,8 @@ class ConfirmOptionOrderScreen(ModalScreen[bool]):
         self.dismiss((False, ""))
 
 
-class ConfirmStockOrderScreen(ModalScreen[bool]):
-    """Modal dialog for stock order confirmation."""
+class ConfirmStockOrderScreen(ModalScreen[tuple[bool, str, int | None]]):
+    """Modal dialog for opening a Long or Short stock position."""
 
     DEFAULT_CSS = """
     ConfirmStockOrderScreen {
@@ -128,25 +136,36 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
         Binding("enter", "confirm_order", "Confirm", priority=True),
     ]
 
-    def __init__(self, side: str):
+    def __init__(self, direction: Direction, budget: float | None, budget_pct: int | None):
         super().__init__()
-        self.side = side
-        self.symbol = ""
-        self.quantity = 0
+        self.direction = direction
+        self.budget = budget
+        self.budget_pct = budget_pct
 
     def compose(self) -> ComposeResult:
+        if self.budget:
+            budget_info = f"BUDGET: ${self.budget:,.0f} ({self.budget_pct}%)"
+            placeholder = "auto (budget)"
+        elif self.budget_pct:
+            budget_info = f"BUDGET: N/A ({self.budget_pct}%, no cash data)"
+            placeholder = "e.g. 100"
+        else:
+            budget_info = "BUDGET: OFF (quantity required)"
+            placeholder = "e.g. 100"
+
         with Container(id="confirm_stock_dialog"):
-            yield Static(f"-- {self.side} STOCK --", id="confirm_stock_title")
+            yield Static(f"-- OPEN {self.direction.value} STOCK --", id="confirm_stock_title")
             yield Rule()
             yield Label("SYMBOL:", classes="input_label")
             yield Input(id="stock_symbol", placeholder="e.g. AAPL")
             yield Label("QUANTITY:", classes="input_label")
-            yield Input(id="stock_quantity", placeholder="e.g. 100", value="100")
+            yield Input(id="stock_quantity", placeholder=placeholder, type="integer")
+            yield Label(budget_info, classes="dialog_info")
             yield Rule()
             with Horizontal(id="confirm_stock_buttons"):
-                variant = "success" if self.side == "BUY" else "error"
+                variant = "success" if self.direction is Direction.LONG else "error"
                 yield Button(
-                    f"{self.side} SHARES", variant=variant, id="confirm_stock_yes"
+                    f"OPEN {self.direction.value}", variant=variant, id="confirm_stock_yes"
                 )
                 yield Button("CANCEL", id="confirm_stock_no")
 
@@ -156,28 +175,25 @@ class ConfirmStockOrderScreen(ModalScreen[bool]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "confirm_stock_yes":
-            self._capture_and_dismiss(True)
+            self._capture_and_dismiss()
         else:
-            self.dismiss((False, "", 0))
+            self.dismiss((False, "", None))
 
     def action_confirm_order(self) -> None:
-        self._capture_and_dismiss(True)
+        self._capture_and_dismiss()
 
     def action_dismiss_cancel(self) -> None:
-        self.dismiss((False, "", 0))
+        self.dismiss((False, "", None))
 
-    def _capture_and_dismiss(self, confirmed: bool):
-        if confirmed:
-            symbol_input = self.query_one("#stock_symbol", Input)
-            quantity_input = self.query_one("#stock_quantity", Input)
-            self.symbol = symbol_input.value.strip().upper()
-            try:
-                self.quantity = int(quantity_input.value.strip())
-            except ValueError:
-                self.quantity = 0
-            self.dismiss((True, self.symbol, self.quantity))
-        else:
-            self.dismiss((False, "", 0))
+    def _capture_and_dismiss(self):
+        """Dismiss with (confirmed, symbol, quantity); a blank quantity is None."""
+        symbol = self.query_one("#stock_symbol", Input).value.strip().upper()
+        raw_quantity = self.query_one("#stock_quantity", Input).value.strip()
+        try:
+            quantity = int(raw_quantity) if raw_quantity else None
+        except ValueError:
+            quantity = 0
+        self.dismiss((True, symbol, quantity))
 
 
 class ConfirmClosePositionScreen(ModalScreen[bool]):
@@ -262,8 +278,8 @@ class TradingApp(App):
         ("r", "reconnect", "Reconnect"),
         ("c", "order_call", "Call"),
         ("p", "order_put", "Put"),
-        ("b", "buy_stock", "Buy Stock"),
-        ("s", "sell_stock", "Sell Stock"),
+        ("b", "open_long", "Long Stock"),
+        ("s", "open_short", "Short Stock"),
         ("x", "close_position", "Close Pos"),
         Binding("enter", "close_position", "Close Pos", show=False),
         ("l", "clear_logs", "Clear Log"),
@@ -504,11 +520,7 @@ class TradingApp(App):
         )
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = (
-                self.client.account.cash_balance * (self.config.budget_percent() / 100)
-                if self.config.budget_percent()
-                else None
-            )
+            budget = self.client.budget()
             chain = await self.client.get_opt_chain(
                 symbol,
                 right="C",
@@ -525,11 +537,7 @@ class TradingApp(App):
         confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen("PUT"))
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = (
-                self.client.account.cash_balance * (self.config.budget_percent() / 100)
-                if self.config.budget_percent()
-                else None
-            )
+            budget = self.client.budget()
             chain = await self.client.get_opt_chain(
                 symbol,
                 right="P",
@@ -541,25 +549,21 @@ class TradingApp(App):
                 option_chain=chain, action="BUY", order_type=order_type, budget=budget
             )
 
-    @work(exclusive=True)
-    async def action_buy_stock(self):
-        confirmed, symbol, quantity = await self.push_screen_wait(
-            ConfirmStockOrderScreen("BUY")
-        )
-        if confirmed and symbol and quantity > 0:
-            await self.client.place_order(
-                symbol=symbol, side=OrderSide.BUY, quantity=quantity
-            )
+    def action_open_long(self):
+        self.open_stock(Direction.LONG)
+
+    def action_open_short(self):
+        self.open_stock(Direction.SHORT)
 
     @work(exclusive=True)
-    async def action_sell_stock(self):
+    async def open_stock(self, direction: Direction):
         confirmed, symbol, quantity = await self.push_screen_wait(
-            ConfirmStockOrderScreen("SELL")
-        )
-        if confirmed and symbol and quantity > 0:
-            await self.client.place_order(
-                symbol=symbol, side=OrderSide.SELL, quantity=quantity
+            ConfirmStockOrderScreen(
+                direction, self.client.budget(), self.config.budget_percent()
             )
+        )
+        if confirmed and symbol:
+            await self.client.open_stock(symbol, direction, quantity)
 
     @work(exclusive=True)
     async def action_close_position(self):

@@ -13,6 +13,7 @@ uv sync
 cp .env.example .env
 # Edit .env with your IB connection settings
 uv run app.py
+uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftest.py)
 ```
 
 ## Environment Configuration (`.env`)
@@ -23,11 +24,11 @@ uv run app.py
 | `IB_PORT` | `4002` | 7497=paper TWS, 7496=live TWS, 4002=paper Gateway, 4001=live Gateway |
 | `IB_CLIENT_ID` | `1` | IB client ID |
 | `LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR |
-| `ORDER_TYPE` | `LMT` | MKT or LMT (used for option orders) |
-| `SL_PERCENT` | *(unset)* | Stop loss % (e.g. `10` for 10%) |
+| `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices at the ask (long) / bid (short) |
+| `SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
 | `TP_PERCENT` | *(unset)* | Take profit % |
-| `BUDGET_PERCENT` | *(unset)* | % of account cash to allocate per trade |
-| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (buy call/put/stock) are blocked; closes/sells are never blocked. Unset = disabled |
+| `BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank |
+| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Unset = disabled |
 | `NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
 | `ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
 
@@ -46,12 +47,16 @@ Real environment variables always override the file. The activity log shows whic
 
 `app.py` (entry point) and `app.tcss` stay at the root; all other modules live in the `src/` package. `app.py` imports them as `from src.<module> import ...`; modules inside `src/` use relative imports (`from .models import ...`).
 
-- **`src/models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`. No side effects.
+- **`src/models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `Direction`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`. No side effects.
 - **`src/ib_config.py`** — `IBConfig` dataclass loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()` and `number_of_strikes()` are instance methods.
 - **`src/ib_client.py`** — `IBClient` wraps `ib_async.IB`. All IB API calls go through here. Set the five callback attributes (`on_log`, `on_account_update`, `on_positions_update`, `on_quote_update`, `on_order_update`) before calling `connect()`.
 - **`src/opt_utils.py`** — `best_opt(options, budget)` selects the highest-scoring option from a chain using a weighted scoring function (greeks 40%, volume 40%, IV 20%). Filters on minimum volume (500), open interest (500), and max spread (10%).
 - **`app.py`** — `TradingApp(App)` is the Textual entry point. Wires `IBConfig` → `IBClient` → UI callbacks. All async actions use `@work(exclusive=True)`.
 - **`app.tcss`** — Textual CSS for the TUI layout.
+
+### Stock order flow
+
+`action_open_long/short` → `ConfirmStockOrderScreen` (symbol, optional quantity) → `IBClient.open_stock()`: refuses when the daily loss limit is reached or an opposite-direction position exists in the symbol; entry price is ask (long) / bid (short), falling back to last; blank quantity = `floor(budget() / entry)`; then `_place_bracket()` (shared with options) places the open + SL/TP legs, transmitting only the last leg.
 
 ### Data flow
 
@@ -82,9 +87,9 @@ Footer             ← key binding hints
 |-----|--------|
 | `c` | Buy call option (opens modal) |
 | `p` | Buy put option (opens modal) |
-| `b` | Buy stock (opens modal) |
-| `s` | Sell stock (opens modal) |
-| `x` / `Enter` | Close selected position |
+| `b` | Open long stock (opens modal; blank quantity = sized from budget) |
+| `s` | Open short stock (opens modal; blank quantity = sized from budget) |
+| `x` / `Enter` | Close selected position (cancels its SL/TP first) |
 | `r` | Reconnect to IB |
 | `l` | Clear activity log |
 | `q` | Quit |

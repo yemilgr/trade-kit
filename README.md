@@ -74,15 +74,13 @@ uv run app.py
 2. **View Account**: Account info updates automatically when connected.
 3. **Check Positions**: Scroll through your open positions.
 4. **Get Quotes**: Enter a symbol (e.g., AAPL) and click "Subscribe" for real-time data.
-5. **Place Orders**:
-   - Enter symbol and quantity
-   - Select BUY or SELL
-   - Review confirmation dialog
-   - Confirm to submit
+5. **Open Stock Positions**: `b` opens a long, `s` opens a short.
+   - Enter the symbol; leave quantity blank to size the trade from `BUDGET_PERCENT`
+   - SL/TP brackets follow `SL_PERCENT` / `TP_PERCENT` (inverted for shorts)
+6. **Close Positions**: select a row and press `x` / Enter (its SL/TP are cancelled first).
 
 ## Safety Features
 
-- **Market orders only**: No complex order types
 - **Confirmation dialogs**: All orders require explicit confirmation
 - **Paper trading defaults**: Example config uses paper trading port
 - **Read-only first**: View account/positions before trading

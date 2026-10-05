@@ -18,6 +18,7 @@ from ib_async import (
     Trade,
     Option,
     OptionChain,
+    Order as IBOrder,
 )
 
 from ib_async.util import UNSET_DOUBLE
@@ -29,6 +30,7 @@ from .models import (
     Quote,
     Order,
     Opt,
+    Direction,
     OrderSide,
     LogMessage,
     LogLevel,
@@ -53,6 +55,10 @@ class IBClient:
         self.config = config
         self.ib = IB()
         self.connected = False
+        # Seconds to let a market-data snapshot populate before reading it
+        self.quote_wait: float = 1.0
+        # Seconds to wait for IB to confirm bracket cancels before a Close
+        self.cancel_timeout: float = 3.0
 
         # Callbacks for UI updates
         self.on_log: Optional[Callable[[LogMessage], None]] = None
@@ -328,7 +334,8 @@ class IBClient:
             ticker = self.ib.reqMktData(contract, "", False, False)
 
             # Wait briefly for data to populate
-            await asyncio.sleep(1)
+            await asyncio.sleep(self.quote_wait)
+            self.ib.cancelMktData(contract)
 
             quote = Quote(
                 symbol=symbol,
@@ -362,67 +369,189 @@ class IBClient:
         limit = self.account.net_liquidation * (pct / 100)
         return self.daily_pnl <= -limit
 
-    async def place_order(
-        self, symbol: str, side: OrderSide, quantity: int
-    ) -> Optional[Order]:
-        """Place a market order.
+    def budget(self) -> Optional[float]:
+        """Cash allotted to a single Open: BUDGET_PERCENT of current cash.
+
+        Returns None when BUDGET_PERCENT is unset or the account is unknown.
+        """
+        pct = self.config.budget_percent()
+        if not pct or not self.account:
+            return None
+        return self.account.cash_balance * (pct / 100)
+
+    async def open_stock(
+        self, symbol: str, direction: Direction, quantity: Optional[int] = None
+    ) -> Dict[str, Trade]:
+        """Open a Long or Short stock position.
 
         Args:
             symbol: Stock symbol to trade.
-            side: OrderSide.BUY or OrderSide.SELL.
-            quantity: Number of shares to trade (positive integer).
+            direction: Direction.LONG (buy) or Direction.SHORT (sell short).
+            quantity: Number of shares. When omitted, the Auto Quantity: as many
+                whole shares as the Budget affords at the entry price.
 
         Returns:
-            Order object if submitted successfully, None otherwise.
+            The placed trades keyed by leg ("main", "stop_loss", "take_profit"),
+            empty if the Open was refused or failed.
         """
         if not self.connected:
             self._log(LogLevel.ERROR, "Not connected to IB")
-            return None
+            return {}
 
-        if quantity <= 0:
-            self._log(LogLevel.ERROR, "Quantity must be positive")
-            return None
-
-        if side == OrderSide.BUY and self.daily_loss_limit_reached():
+        if self.daily_loss_limit_reached():
             self._log(
                 LogLevel.WARNING,
                 f"Daily loss limit reached (day P&L {self.daily_pnl:.2f}); "
-                f"blocking new BUY orders",
+                f"blocking new {direction.value} open on {symbol}",
             )
-            return None
+            return {}
+
+        held = sum(
+            item.position
+            for item in self.ib.portfolio()
+            if item.contract.secType == "STK" and item.contract.symbol == symbol
+        )
+        if held and (held > 0) != (direction is Direction.LONG):
+            self._log(
+                LogLevel.WARNING,
+                f"{symbol}: already {'long' if held > 0 else 'short'} "
+                f"{abs(held):,.0f}; close it before opening {direction.value}",
+            )
+            return {}
+
+        if quantity is not None and quantity <= 0:
+            self._log(LogLevel.ERROR, f"Quantity must be positive (got {quantity})")
+            return {}
+
+        action = direction.open_action
+        budget = self.budget() or 0.0
+        if quantity is None and not budget:
+            reason = (
+                "account cash is unavailable"
+                if self.config.budget_percent()
+                else "BUDGET_PERCENT is not set"
+            )
+            self._log(
+                LogLevel.ERROR, f"Quantity is blank and {reason}; order not sent"
+            )
+            return {}
+
+        quote = await self.get_quote(symbol)
+        if not quote:
+            return {}
+        side_price = quote.ask if direction is Direction.LONG else quote.bid
+        entry_price = side_price or quote.last_price
+        if entry_price <= 0:
+            self._log(LogLevel.ERROR, f"No price available for {symbol}; order not sent")
+            return {}
+        quantity = quantity or int(budget // entry_price)
+        if quantity <= 0:
+            self._log(
+                LogLevel.WARNING,
+                f"Budget ${budget:,.2f} cannot afford one share of {symbol} "
+                f"@ ${entry_price:.2f}; order not sent",
+            )
+            return {}
 
         try:
-            # Create contract
-            contract = Stock(symbol, "SMART", "USD")
+            [contract] = await self.ib.qualifyContractsAsync(
+                Stock(symbol, "SMART", "USD")
+            )
+            if not contract:
+                self._log(LogLevel.ERROR, f"Unknown stock {symbol}; order not sent")
+                return {}
 
-            # Create market order
-            action = side.value  # "BUY" or "SELL"
-            ib_order = MarketOrder(action, quantity)
+            return self._place_bracket(
+                contract, action, quantity, self.config.order_type(), entry_price
+            )
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to open {symbol}: {str(e)}")
+            return {}
 
-            # Place order
-            trade = self.ib.placeOrder(contract, ib_order)
+    def _place_bracket(
+        self,
+        contract,
+        action: str,
+        quantity: int,
+        order_type: str,
+        entry_price: float,
+    ) -> Dict[str, Trade]:
+        """Place an Open plus its Stop Loss / Take Profit (when configured).
 
-            # Create our order object
-            order = Order(
-                symbol=symbol,
-                side=side,
-                quantity=quantity,
-                order_type="MKT",
-                order_id=trade.order.orderId,
-                status=trade.orderStatus.status,
-                submit_time=datetime.now(),
+        Protective legs sit on the losing / winning side of the entry for the
+        position's direction: below / above for a BUY, above / below for a SELL.
+        Only the last leg transmits, so IB activates the bracket atomically.
+
+        Returns:
+            The placed trades keyed by leg: "main", "stop_loss", "take_profit".
+        """
+        sign = 1 if action == "BUY" else -1
+        protective_action = "SELL" if action == "BUY" else "BUY"
+        sl_pct = self.config.sl_percent()
+        tp_pct = self.config.tp_percent()
+
+        if order_type.upper() == "MKT":
+            parent = MarketOrder(action=action, totalQuantity=quantity)
+        elif order_type.upper() == "LMT":
+            parent = LimitOrder(
+                action=action, totalQuantity=quantity, lmtPrice=entry_price
+            )
+        else:
+            raise ValueError(f"Unsupported order type: {order_type}")
+        parent.orderId = self.ib.client.getReqId()
+        parent.tif = "GTC"
+        legs: Dict[str, IBOrder] = {"main": parent}
+
+        if sl_pct:
+            sl_price = round(entry_price * (1 - sign * sl_pct / 100), 2)
+            legs["stop_loss"] = StopOrder(
+                action=protective_action, totalQuantity=quantity, stopPrice=sl_price
+            )
+        if tp_pct:
+            tp_price = round(entry_price * (1 + sign * tp_pct / 100), 2)
+            legs["take_profit"] = LimitOrder(
+                action=protective_action, totalQuantity=quantity, lmtPrice=tp_price
             )
 
+        for name, order in legs.items():
+            if name != "main":
+                order.orderId = self.ib.client.getReqId()
+                order.parentId = parent.orderId
+                order.tif = "GTC"
+            order.transmit = False
+        list(legs.values())[-1].transmit = True
+
+        trades = {
+            name: self.ib.placeOrder(contract, order) for name, order in legs.items()
+        }
+
+        self._log(
+            LogLevel.INFO,
+            f"{order_type} [{parent.orderId}] : {action} {quantity} "
+            f"{contract.localSymbol or contract.symbol} @ ${entry_price:.2f}",
+        )
+        if stop := legs.get("stop_loss"):
             self._log(
                 LogLevel.INFO,
-                f"Order placed: {side.value} {quantity} {symbol} @ MKT (ID: {order.order_id})",
+                f" - SL [{stop.orderId}]: {protective_action} @ ${stop.auxPrice:.2f}",
+            )
+        if target := legs.get("take_profit"):
+            self._log(
+                LogLevel.INFO,
+                f" - TP [{target.orderId}]: {protective_action} @ ${target.lmtPrice:.2f}",
             )
 
-            return order
+        return trades
 
-        except Exception as e:
-            self._log(LogLevel.ERROR, f"Failed to place order: {str(e)}")
-            return None
+    @staticmethod
+    async def _wait_until_done(trades: List[Trade], timeout: float) -> bool:
+        """Wait until every trade is done (filled/cancelled); False on timeout."""
+        deadline = asyncio.get_running_loop().time() + timeout
+        while not all(trade.isDone() for trade in trades):
+            if asyncio.get_running_loop().time() >= deadline:
+                return False
+            await asyncio.sleep(0.05)
+        return True
 
     async def close_position(self, position: Position) -> Optional[Order]:
         """Close an open position at market price.
@@ -476,6 +605,27 @@ class IBClient:
                 self._log(
                     LogLevel.ERROR,
                     f"Could not qualify contract for {position.localSymbol or position.symbol}",
+                )
+                return None
+
+            # Cancel the position's resting Bracket legs first; a stop left
+            # behind would re-open the position in reverse when triggered.
+            name = position.localSymbol or position.symbol
+            bracket = [
+                t for t in self.ib.openTrades() if t.contract.conId == contract.conId
+            ]
+            for trade in bracket:
+                self.ib.cancelOrder(trade.order)
+                self._log(
+                    LogLevel.INFO,
+                    f"Cancelling {trade.order.orderType} [{trade.order.orderId}] on {name}",
+                )
+            # Closing before IB confirms the cancels risks a stop filling too,
+            # reversing the position; the stop still protects it if we bail.
+            if not await self._wait_until_done(bracket, self.cancel_timeout):
+                self._log(
+                    LogLevel.ERROR,
+                    f"IB did not confirm cancelling the SL/TP on {name}; close not sent",
                 )
                 return None
 
@@ -764,83 +914,13 @@ class IBClient:
             f"Placing {order_type} order: {action} {quantity} contracts on {option.local_symbol}",
         )
 
-        if order_type.upper() == "MKT":
-            order = MarketOrder(action=action, totalQuantity=quantity)
-        elif order_type.upper() == "LMT":
-            order = LimitOrder(
-                action=action, totalQuantity=quantity, lmtPrice=lmt_price
-            )
-        else:
-            raise ValueError(f"Unsupported order type: {order_type}")
-
-        order.orderId = self.ib.client.getReqId()
-        order.transmit = False
-        order.tif = "GTC"
-
-        # 4- Create take profit and stop loss orders
-        oposite_action = "SELL" if action.upper() == "BUY" else "BUY"
-
-        # Stop loss
-        if self.config.sl_percent():
-            sl_price = lmt_price - round(
-                (lmt_price * self.config.sl_percent() / 100), 2
-            )
-            stopLoss = StopOrder(
-                action=oposite_action, totalQuantity=quantity, stopPrice=sl_price
-            )
-            stopLoss.orderId = self.ib.client.getReqId()
-            stopLoss.parentId = order.orderId
-            stopLoss.transmit = (
-                False if self.config.tp_percent() else True
-            )  # Transmit later if TP exists
-            stopLoss.tif = "GTC"
-
-        # Take profit
-        if self.config.tp_percent():
-            tp_limit_price = lmt_price + round(
-                (lmt_price * self.config.tp_percent() / 100), 2
-            )
-            takeProfit = LimitOrder(
-                action=oposite_action, totalQuantity=quantity, lmtPrice=tp_limit_price
-            )
-            takeProfit.orderId = self.ib.client.getReqId()
-            takeProfit.parentId = order.orderId
-            takeProfit.transmit = True  # Final order in the bracket
-            takeProfit.tif = "GTC"
-
-        if not self.config.sl_percent() or not self.config.tp_percent():
-            order.transmit = True  # No bracket, transmit immediately
-
-        # 5- Place the orders bracket
-        trades = {}
-        trades["main"] = self.ib.placeOrder(contract=option_contract, order=order)
-        if self.config.sl_percent():
-            trades["stop_loss"] = self.ib.placeOrder(
-                contract=option_contract, order=stopLoss
-            )
-        if self.config.tp_percent():
-            trades["take_profit"] = self.ib.placeOrder(
-                contract=option_contract, order=takeProfit
-            )
+        # 4- Place the Open with its Stop Loss / Take Profit
+        trades = self._place_bracket(
+            option_contract, action, quantity, order_type, lmt_price
+        )
 
         # wait for orders to be processed
         await asyncio.sleep(2)
-
-        self._log(
-            LogLevel.INFO,
-            f"{order_type} [{trades['main'].order.orderId}] : {action} {quantity} @ ${lmt_price:.2f}",
-        )
-
-        if self.config.sl_percent():
-            self._log(
-                LogLevel.INFO,
-                f" - SL [{trades['stop_loss'].order.orderId}]: {oposite_action} @ ${sl_price:.2f}",
-            )
-        if self.config.tp_percent():
-            self._log(
-                LogLevel.INFO,
-                f" - TP [{trades['take_profit'].order.orderId}]: {oposite_action} @ ${tp_limit_price:.2f}",
-            )
 
         return trades
 

@@ -17,6 +17,16 @@ class OrderSide(Enum):
     BUY = "BUY"
     SELL = "SELL"
 
+class Direction(Enum):
+    """Direction of a position: Long profits when price rises, Short when it falls."""
+    LONG = "LONG"
+    SHORT = "SHORT"
+
+    @property
+    def open_action(self) -> str:
+        """IB order action that opens a position in this direction."""
+        return "BUY" if self is Direction.LONG else "SELL"
+
 class LogLevel(Enum):
     """Log message severity levels."""
     DEBUG = "DEBUG"
