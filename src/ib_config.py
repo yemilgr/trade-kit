@@ -1,11 +1,44 @@
 """Configuration loader for Interactive Brokers connection settings."""
 
 import os
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from dotenv import load_dotenv
 
+
+def config_dir() -> Path:
+    """User config directory for trade-kit (honors XDG_CONFIG_HOME)."""
+    base = os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "trade-kit"
+
+
+def load_env() -> Path | None:
+    """Load the first .env found into the environment.
+
+    Search order: project root .env (source runs only), then
+    ~/.config/trade-kit/.env (used by the installed binary). Real environment
+    variables always take precedence over the file.
+
+    Returns:
+        Path | None: The loaded file, or None if no .env was found.
+    """
+    candidates = []
+    # PyInstaller sets sys.frozen; __file__ then points inside the bundle.
+    if not getattr(sys, "frozen", False):
+        candidates.append(Path(__file__).resolve().parent.parent / ".env")
+    candidates.append(config_dir() / ".env")
+
+    for path in candidates:
+        # is_file() follows symlinks, so a broken link counts as missing.
+        if path.is_file():
+            load_dotenv(path)
+            return path
+    return None
+
+
 # Load environment variables from .env file
-load_dotenv()
+ENV_FILE = load_env()
 
 
 @dataclass

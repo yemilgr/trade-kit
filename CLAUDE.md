@@ -33,6 +33,13 @@ uv run app.py
 
 Paper trading is detected by port: 4002 or 7497 → `IBConfig.is_paper_trading = True`.
 
+`.env` loading (`load_env()` in `src/ib_config.py`) uses the first file found:
+
+- Running from source: the project root `.env`.
+- Installed binary (`./installer.sh`): `~/.config/trade-kit/.env` (honors `XDG_CONFIG_HOME`), which the installer creates as a symlink to the project's `.env`.
+
+Real environment variables always override the file. The activity log shows which file was loaded at startup.
+
 ## Architecture
 
 ### Module responsibilities
@@ -81,3 +88,17 @@ Footer             ← key binding hints
 | `r` | Reconnect to IB |
 | `l` | Clear activity log |
 | `q` | Quit |
+
+## Agent skills
+
+### Issue tracker
+
+Issues live as local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.

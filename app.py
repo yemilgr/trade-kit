@@ -17,7 +17,7 @@ from textual.binding import Binding
 from textual.screen import ModalScreen
 from textual import work
 
-from src.ib_config import IBConfig
+from src.ib_config import ENV_FILE, IBConfig, config_dir
 from src.ib_client import IBClient
 from src.models import Account, Position, Order, OrderSide, LogMessage, LogLevel
 
@@ -359,7 +359,18 @@ class TradingApp(App):
     async def on_mount(self) -> None:
         self.set_interval(1, self.update_clock)
         self.update_clock()
+        self.log_config_source()
         self.connect_to_ib()
+
+    def log_config_source(self):
+        if ENV_FILE:
+            level, message = LogLevel.INFO, f"Config: {ENV_FILE}"
+        else:
+            level, message = (
+                LogLevel.WARNING,
+                f"No .env found; using defaults (expected {config_dir() / '.env'})",
+            )
+        self.on_log(LogMessage(timestamp=datetime.now(), level=level, message=message))
 
     def update_clock(self):
         now = datetime.now().strftime("%H:%M:%S")
