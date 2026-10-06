@@ -40,6 +40,8 @@ class FakeIB:
         self.open_trades: list[Trade] = []
         self.events: list[tuple[str, object, object]] = []
         self._con_ids = itertools.count(1000)
+        # Symbols IB can't qualify (qualifyContractsAsync returns None for them)
+        self.unknown_symbols: set[str] = set()
         self.confirms_cancels = True
 
     # Market data
@@ -59,26 +61,37 @@ class FakeIB:
             )
         ]
 
+    # Real ib_async keys tickers by hash(contract), which raises for a
+    # contract without a conId, so market data needs a qualified contract.
     def reqMktData(self, contract, *args, **kwargs):
+        hash(contract)
         self.subscribed.append(contract)
         if contract.secType == "OPT":
             return Ticker(contract=contract)
         return self.tickers.get(contract.symbol, Ticker())
 
     def cancelMktData(self, contract):
+        hash(contract)
         self.unsubscribed.append(contract)
 
     async def reqTickersAsync(self, *contracts):
+        for contract in contracts:
+            hash(contract)
         return [self.tickers.get(contract.symbol, Ticker()) for contract in contracts]
 
     async def reqSecDefOptParamsAsync(self, underlyingSymbol, *args, **kwargs):
         return self.option_chains.get(underlyingSymbol, [])
 
     async def qualifyContractsAsync(self, *contracts):
+        qualified = []
         for contract in contracts:
+            if contract.symbol in self.unknown_symbols:
+                qualified.append(None)
+                continue
             if not contract.conId:
                 contract.conId = next(self._con_ids)
-        return list(contracts)
+            qualified.append(contract)
+        return qualified
 
     # Portfolio / orders
     def hold(self, symbol, quantity, con_id):

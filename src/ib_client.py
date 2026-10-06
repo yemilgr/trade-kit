@@ -75,7 +75,8 @@ class IBClient:
         self.daily_pnl: float = 0.0
         self.positions: Dict[int, Position] = {}
         self.quotes: Dict[str, Quote] = {}
-        self.subscribed_symbols: set = set()
+        # Streamed symbols and the qualified contracts their lines were opened with
+        self.subscriptions: Dict[str, Stock] = {}
         self._pnl_single_conids: set = set()
 
     def _log(self, level: LogLevel, message: str):
@@ -255,12 +256,18 @@ class IBClient:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return
 
-        if symbol in self.subscribed_symbols:
+        if symbol in self.subscriptions:
             self._log(LogLevel.WARNING, f"Already subscribed to {symbol}")
             return
 
         try:
-            contract = Stock(symbol, "SMART", "USD")
+            # Market data needs a qualified contract: ib_async keys it by conId
+            [contract] = await self.ib.qualifyContractsAsync(
+                Stock(symbol, "SMART", "USD")
+            )
+            if not contract:
+                self._log(LogLevel.ERROR, f"Unknown stock {symbol}; not subscribed")
+                return
 
             # Request market data
             ticker = self.ib.reqMktData(contract, "", False, False)
@@ -268,7 +275,7 @@ class IBClient:
             # Set up callback for updates
             ticker.updateEvent += lambda t: self._on_ticker_update(t, symbol)
 
-            self.subscribed_symbols.add(symbol)
+            self.subscriptions[symbol] = contract
             self._log(LogLevel.INFO, f"Subscribed to market data for {symbol}")
 
         except Exception as e:
@@ -280,13 +287,13 @@ class IBClient:
         Args:
             symbol: Stock symbol to unsubscribe from.
         """
-        if symbol not in self.subscribed_symbols:
+        contract = self.subscriptions.get(symbol)
+        if not contract:
             return
 
         try:
-            contract = Stock(symbol, "SMART", "USD")
             self.ib.cancelMktData(contract)
-            self.subscribed_symbols.discard(symbol)
+            del self.subscriptions[symbol]
             self.quotes.pop(symbol, None)
             self._log(LogLevel.INFO, f"Unsubscribed from {symbol}")
 
@@ -323,17 +330,18 @@ class IBClient:
             )
             return None
 
-    async def get_quote(self, symbol: str) -> Optional[Quote]:
-        """Retrieve real-time market quote for a given symbol.
+    async def get_quote(self, contract: Stock) -> Optional[Quote]:
+        """Retrieve real-time market quote for a stock.
         Args:
-            symbol: Stock symbol to get quote for.
+            contract: Qualified stock contract. ib_async keys market data by
+                conId and raises for a contract without one.
         """
         if not self.connected:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return None
 
+        symbol = contract.symbol
         try:
-            contract = Stock(symbol, "SMART", "USD")
             ticker = self.ib.reqMktData(contract, "", False, False)
 
             # Wait briefly for data to populate
@@ -413,31 +421,31 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Quantity is blank and {reason}; order not sent")
             return {}
 
-        quote = await self.get_quote(symbol)
-        if not quote:
-            return {}
-        side_price = quote.ask if direction is Direction.LONG else quote.bid
-        entry_price = side_price or quote.last_price
-        if entry_price <= 0:
-            self._log(
-                LogLevel.ERROR, f"No price available for {symbol}; order not sent"
-            )
-            return {}
-        quantity = quantity or int(budget // entry_price)
-        if quantity <= 0:
-            self._log(
-                LogLevel.WARNING,
-                f"Budget ${budget:,.2f} cannot afford one share of {symbol} "
-                f"@ ${entry_price:.2f}; order not sent",
-            )
-            return {}
-
         try:
             [contract] = await self.ib.qualifyContractsAsync(
                 Stock(symbol, "SMART", "USD")
             )
             if not contract:
                 self._log(LogLevel.ERROR, f"Unknown stock {symbol}; order not sent")
+                return {}
+
+            quote = await self.get_quote(contract)
+            if not quote:
+                return {}
+            side_price = quote.ask if direction is Direction.LONG else quote.bid
+            entry_price = side_price or quote.last_price
+            if entry_price <= 0:
+                self._log(
+                    LogLevel.ERROR, f"No price available for {symbol}; order not sent"
+                )
+                return {}
+            quantity = quantity or int(budget // entry_price)
+            if quantity <= 0:
+                self._log(
+                    LogLevel.WARNING,
+                    f"Budget ${budget:,.2f} cannot afford one share of {symbol} "
+                    f"@ ${entry_price:.2f}; order not sent",
+                )
                 return {}
 
             return self._place_bracket(

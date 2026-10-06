@@ -159,3 +159,13 @@ async def test_non_positive_quantity_is_rejected_rather_than_auto_sized(
 
     assert ib.placed == []
     assert len(messages(logs, LogLevel.ERROR)) == 2
+
+
+async def test_open_of_an_unknown_symbol_is_rejected_before_quoting(client, ib, logs):
+    ib.unknown_symbols.add("ZZZZ")
+
+    await client.open_equity_position("ZZZZ", Direction.LONG, quantity=2)
+
+    assert ib.placed == []
+    assert ib.subscribed == []
+    assert any("Unknown stock ZZZZ" in m for m in messages(logs, LogLevel.ERROR))
