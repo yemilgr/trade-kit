@@ -594,7 +594,7 @@ class TradingApp(App):
                 num_options=self.config.number_of_strikes(),
                 allow_0dte=self.config.allow_0dte(),
             )
-            await self.client.place_opt_order(
+            await self.client.open_option_position(
                 option_chain=chain, action="BUY", order_type=order_type, budget=budget
             )
 
@@ -611,7 +611,7 @@ class TradingApp(App):
                 num_options=self.config.number_of_strikes(),
                 allow_0dte=self.config.allow_0dte(),
             )
-            await self.client.place_opt_order(
+            await self.client.open_option_position(
                 option_chain=chain, action="BUY", order_type=order_type, budget=budget
             )
 
@@ -629,7 +629,7 @@ class TradingApp(App):
             )
         )
         if confirmed and symbol:
-            await self.client.open_stock(symbol, direction, quantity)
+            await self.client.open_equity_position(symbol, direction, quantity)
 
     @work(exclusive=True)
     async def action_close_position(self):

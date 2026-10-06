@@ -1,0 +1,66 @@
+"""Trade settings that IBConfig reads from the environment."""
+
+import pytest
+
+from src.ib_config import IBConfig
+from src.opt_utils import DEFAULT_CRITERIA
+
+
+@pytest.fixture
+def config():
+    return IBConfig(host="127.0.0.1", port=4002, client_id=1)
+
+
+def option_thresholds(config) -> tuple:
+    criteria = config.opt_criteria()
+    return criteria.min_volume, criteria.min_abs_delta, criteria.target_delta
+
+
+def test_option_criteria_default_when_unset(config):
+    assert config.opt_criteria() == DEFAULT_CRITERIA
+
+
+def test_option_criteria_are_read_from_the_environment(config, monkeypatch):
+    monkeypatch.setenv("OPT_MIN_VOLUME", "1000")
+    monkeypatch.setenv("OPT_MIN_DELTA", "0.35")
+    monkeypatch.setenv("OPT_TARGET_DELTA", "0.5")
+
+    assert option_thresholds(config) == (1000, 0.35, 0.5)
+
+
+@pytest.mark.parametrize(
+    "min_delta, target_delta",
+    [("0.5", "0.4"), ("0.4", "0.4"), ("0", "0.4"), ("0.3", "1.2")],
+)
+def test_inconsistent_deltas_fall_back_to_the_defaults_together(
+    config, monkeypatch, min_delta, target_delta
+):
+    monkeypatch.setenv("OPT_MIN_DELTA", min_delta)
+    monkeypatch.setenv("OPT_TARGET_DELTA", target_delta)
+
+    assert option_thresholds(config) == (500, 0.30, 0.40)
+
+
+def test_an_unparsable_value_keeps_only_its_own_default(config, monkeypatch):
+    monkeypatch.setenv("OPT_MIN_VOLUME", "lots")
+    monkeypatch.setenv("OPT_MIN_DELTA", "0.2")
+    monkeypatch.setenv("OPT_TARGET_DELTA", "abc")
+
+    assert option_thresholds(config) == (500, 0.2, 0.40)
+
+
+def test_a_negative_volume_floor_keeps_the_default(config, monkeypatch):
+    monkeypatch.setenv("OPT_MIN_VOLUME", "-5")
+
+    assert config.opt_criteria().min_volume == 500
+
+
+def test_unparsable_trade_settings_read_as_unset_instead_of_raising(
+    config, monkeypatch
+):
+    # Regression: `except TypeError or ValueError` only caught TypeError.
+    monkeypatch.setenv("SL_PERCENT", "abc")
+    monkeypatch.setenv("NUM_STRIKES", "many")
+
+    assert config.sl_percent() is None
+    assert config.number_of_strikes() == 20

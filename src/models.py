@@ -1,4 +1,5 @@
 """Data models for the trading TUI application."""
+
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -7,18 +8,23 @@ from typing import Optional
 
 class OrderType(Enum):
     """Order type enumeration."""
+
     MARKET = "MKT"
     LIMIT = "LMT"
     STOP = "STP"
     STOP_LIMIT = "STP LMT"
 
+
 class OrderSide(Enum):
     """Order side enumeration."""
+
     BUY = "BUY"
     SELL = "SELL"
 
+
 class Direction(Enum):
     """Direction of a position: Long profits when price rises, Short when it falls."""
+
     LONG = "LONG"
     SHORT = "SHORT"
 
@@ -27,29 +33,36 @@ class Direction(Enum):
         """IB order action that opens a position in this direction."""
         return "BUY" if self is Direction.LONG else "SELL"
 
+
 class LogLevel(Enum):
     """Log message severity levels."""
+
     DEBUG = "DEBUG"
     INFO = "INFO"
     WARNING = "WARNING"
     ERROR = "ERROR"
 
+
 class LogLevelValue(Enum):
     """Log level numeric values for filtering."""
+
     DEBUG = 10
     INFO = 20
     WARNING = 30
     ERROR = 40
 
+
 class OptRight(Enum):
     """Option right types."""
+
     CALL = "C"
     PUT = "P"
+
 
 @dataclass
 class Account:
     """Account information data model."""
-    
+
     account_id: str
     cash_balance: float = 0.0
     net_liquidation: float = 0.0
@@ -68,10 +81,11 @@ class Account:
             f"Daily P&L: ${self.daily_pnl:,.2f}"
         )
 
+
 @dataclass
 class Position:
     """Open position data model."""
-    
+
     symbol: str
     localSymbol: str
     quantity: float
@@ -81,12 +95,12 @@ class Position:
     market_value: float = 0.0
     unrealized_pnl: float = 0.0
     realized_pnl: float = 0.0
-    
+
     @property
     def total_pnl(self) -> float:
         """Total profit/loss (realized + unrealized)."""
         return self.realized_pnl + self.unrealized_pnl
-    
+
     def total_pnl_percentage(self) -> float:
         """Total P&L as a percentage of the invested amount."""
         if self.avg_cost * self.quantity != 0:
@@ -101,10 +115,11 @@ class Position:
             f"P&L: ${self.unrealized_pnl:,.2f}"
         )
 
+
 @dataclass
 class Quote:
     """Real-time market quote data model."""
-    
+
     symbol: str
     last_price: float = 0.0
     bid: float = 0.0
@@ -113,21 +128,21 @@ class Quote:
     ask_size: int = 0
     volume: int = 0
     last_update: Optional[datetime] = None
-    
+
     @property
     def spread(self) -> float:
         """Bid-ask spread."""
         if self.bid > 0 and self.ask > 0:
             return self.ask - self.bid
         return 0.0
-    
+
     @property
     def mid_price(self) -> float:
         """Mid-point between bid and ask."""
         if self.bid > 0 and self.ask > 0:
             return (self.bid + self.ask) / 2
         return self.last_price
-    
+
     def __str__(self) -> str:
         """Formatted string representation."""
         return (
@@ -137,10 +152,11 @@ class Quote:
             f"Vol {self.volume:,}"
         )
 
+
 @dataclass
 class Order:
     """Order data model for trade requests."""
-    
+
     symbol: str
     side: OrderSide
     quantity: int
@@ -150,17 +166,17 @@ class Order:
     filled_quantity: int = 0
     avg_fill_price: float = 0.0
     submit_time: Optional[datetime] = None
-    
+
     @property
     def is_filled(self) -> bool:
         """Check if order is completely filled."""
         return self.status == "Filled" and self.filled_quantity == self.quantity
-    
+
     @property
     def is_active(self) -> bool:
         """Check if order is still active (not filled or cancelled)."""
         return self.status in ("PreSubmit", "Submitted", "PartiallyFilled")
-    
+
     def __str__(self) -> str:
         """Formatted string representation."""
         return (
@@ -168,9 +184,11 @@ class Order:
             f"Status: {self.status}"
         )
 
+
 @dataclass
 class Opt:
     """Option contract data model."""
+
     local_symbol: str
     symbol: str
     strike: float
@@ -179,7 +197,7 @@ class Opt:
     close: float = 0.0
     bid: float = 0.0
     ask: float = 0.0
-    volume: int = 0
+    volume: float = 0
     delta: float = 0.0
     gamma: float = 0.0
     theta: float = 0.0
@@ -207,25 +225,26 @@ class Opt:
             f"{self.local_symbol} | {self.expiration} | "
             f"Strike: {self.strike} | Right: {self.right} | "
             f"Bid: {self.bid} | Ask: {self.ask} | "
-            f"IV: {self.implied_volatility:.2%} | " 
+            f"IV: {self.implied_volatility:.2%} | "
             f"Delta: {self.delta:.2f} | Gamma: {self.gamma:.2f} | "
             f"Theta: {self.theta:.2f} | "
             f"Vol: {self.volume:,} | OI: {self.open_interest:,}"
         )
 
+
 @dataclass
 class LogMessage:
     """Log message for the activity panel."""
-    
+
     timestamp: datetime
     level: LogLevel
     message: str
-    
+
     def __str__(self) -> str:
         """Formatted string representation."""
         time_str = self.timestamp.strftime("%H:%M:%S")
         return f"[{time_str}] [{self.level.value}] {self.message}"
-    
+
     @property
     def style_class(self) -> str:
         """CSS class name for styling based on log level."""
@@ -234,6 +253,7 @@ class LogMessage:
 
 class SignalAction(Enum):
     """What a Signal announces about someone else's trade (never our own Open/Close)."""
+
     OPEN = "open"
     PARTIAL_CLOSE = "partial_close"
     CLOSE = "close"
@@ -246,6 +266,7 @@ class SignalAction(Enum):
 
 class SignalFeedStatus(Enum):
     """State of the Telegram Signal feed, shown in the Signals panel title."""
+
     CONNECTING = "CONNECTING"
     LISTENING = "LISTENING"
     DISABLED = "DISABLED"

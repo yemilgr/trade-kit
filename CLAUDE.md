@@ -33,6 +33,9 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Unset = disabled |
 | `NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
 | `ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
+| `OPT_MIN_VOLUME` | `500` | Minimum contract volume for option selection (~1000 for index 0DTE) |
+| `OPT_MIN_DELTA` | `0.30` | Minimum \|delta\| for option selection; scores 0 on the delta component |
+| `OPT_TARGET_DELTA` | `0.40` | \|delta\| that scores best. Both deltas fall back to defaults unless `0 < OPT_MIN_DELTA < OPT_TARGET_DELTA < 1` |
 | `TG_API_ID` / `TG_API_HASH` | *(unset)* | Telegram API credentials. Unset = Signals panel DISABLED |
 | `TG_CHATS` | *(unset)* | Comma-separated Watched Chat IDs/usernames. Empty = DISABLED (never listens to all chats) |
 | `TG_SESSION` | `telegram.session` | Telethon session file; relative paths resolve next to the loaded `.env` |
@@ -56,9 +59,9 @@ Real environment variables always override the file. The activity log shows whic
 `app.py` (entry point) and `app.tcss` stay at the root; all other modules live in the `src/` package. `app.py` imports them as `from src.<module> import ...`; modules inside `src/` use relative imports (`from .models import ...`).
 
 - **`src/models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `Signal`, `Direction`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`, `SignalAction`, `SignalFeedStatus`. No side effects.
-- **`src/ib_config.py`** — `IBConfig` dataclass loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()` and `number_of_strikes()` are instance methods.
+- **`src/ib_config.py`** — `IBConfig` dataclass loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()`, `number_of_strikes()` and `opt_criteria()` are instance methods. Unset or unparsable numbers read as their default (`None` for the percents).
 - **`src/ib_client.py`** — `IBClient` wraps `ib_async.IB`. All IB API calls go through here. Set the five callback attributes (`on_log`, `on_account_update`, `on_positions_update`, `on_quote_update`, `on_order_update`) before calling `connect()`.
-- **`src/opt_utils.py`** — `best_opt(options, budget)` selects the highest-scoring option from a chain using a weighted scoring function (greeks 40%, volume 40%, IV 20%). Filters on minimum volume (500), open interest (500), and max spread (10%).
+- **`src/opt_utils.py`** — Pure option selection, configured by a frozen `OptCriteria` (built from `.env` by `IBConfig.opt_criteria()`). `reject_reason(op, budget, criteria)` applies the filters and names the first one failed (`quote`, `volume`, `spread`, `oi`, `delta`, `budget`): no bid/ask, volume < 500, spread > 10% *and* > $0.05, OI < 0 (off: 0DTE OI lags), \|delta\| < 0.30, ask × 100 > budget. `rank_opts()` scores the survivors (best first, ties keep chain order) and `best_opt()` returns the top one. Score = greeks 50% (0.75 · delta peaking at `target_delta` and reaching 0 at the floor, 0.25 · gamma / max gamma) + volume 15% (log scale from the volume floor to the busiest strike) + spread 15% (1 − spread% / 10%) + IV 20% (lowest IV / IV; IV ≤ 0 is treated as missing and gets the mean). `num()` sanitizes NaN/None ticker values.
 - **`src/telegram_config.py`** — `TelegramConfig.from_env()`; `missing()` returns why the Signal feed can't run (credentials, TypeSafe key, empty `TG_CHATS`) or None.
 - **`src/telegram_feed.py`** — `TelegramFeed` wraps Telethon (user account). Set `on_log`, `on_signal`, `on_status` before `start()`; `start()` never raises and ends in a `SignalFeedStatus`. `handle_message()` is the test seam (filters empty / >100-char texts, classifies, reports, notifies). Telethon's own warnings are routed to `on_log` so they don't write to stderr under the TUI. `use_lazy_tasks()` resets the loop's task factory: Textual's `App.run_async()` installs `asyncio.eager_task_factory`, under which Telethon's `connect()` hangs forever and anyio (TypeSafe SDK → httpx2) fails every classification with a cancel-scope `RuntimeError`. Don't wrap the factory instead: anyio only bypasses the stock eager factory, which it detects by identity. `run_test()` never installs that factory, so only the `*_on_textual_loop` unit tests in `tests/test_telegram_feed.py` guard this. Also `login()` / `list_chats()` for the CLI flags.
 - **`src/signal_classifier.py`** — `SignalClassifier.classify()` asks Jev for action (open / partial_close / close / other) and instrument (options / shares); below `TRADE_ACTION_THRESHOLD` counts as other. Raises `ClassificationError` on API failure.
@@ -68,7 +71,7 @@ Real environment variables always override the file. The activity log shows whic
 
 ### Stock order flow
 
-`action_open_long/short` → `ConfirmStockOrderScreen` (symbol, optional quantity) → `IBClient.open_stock()`: refuses when the daily loss limit is reached or an opposite-direction position exists in the symbol; entry price is ask (long) / bid (short), falling back to last; blank quantity = `floor(budget() / entry)`; then `_place_bracket()` (shared with options) places the open + SL/TP legs, transmitting only the last leg.
+`action_open_long/short` → `ConfirmStockOrderScreen` (symbol, optional quantity) → `IBClient.open_equity_position()`: refuses when the daily loss limit is reached or an opposite-direction position exists in the symbol; entry price is ask (long) / bid (short), falling back to last; blank quantity = `floor(budget() / entry)`; then `_place_bracket()` (shared with options) places the open + SL/TP legs, transmitting only the last leg.
 
 ### Signal flow
 
@@ -82,7 +85,7 @@ Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy
 
 ### Options order flow
 
-`action_order_call/put` → `get_opt_chain()` (fetches chain, selects expiration — nearest, or next-after-today when `allow_0dte=False` — filters by moneyness, requests greeks via `genericTickList="100,101,106"`, waits 2 s for population) → `place_opt_order()` → `best_opt()` selects contract → bracket order placed with `transmit=False` on parent/SL until the final leg.
+`action_order_call/put` → `get_opt_chain()` (fetches chain, selects expiration — nearest, or next-after-today when `allow_0dte=False` — filters by moneyness, requests greeks via `genericTickList="100,101,106"`, waits `greeks_wait` (2 s) for population, then cancels those market data lines — they count against IB's ~100-line limit) → `open_option_position()` → `rank_opts()` selects the contract (each rejected strike logged at DEBUG with its reason; when none qualifies, a WARNING tallies the reasons) → bracket order placed with `transmit=False` on parent/SL until the final leg.
 
 ### TUI layout
 

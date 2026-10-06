@@ -14,7 +14,7 @@ from ib_async import OrderStatus, PortfolioItem, Stock, Ticker, Trade
 
 from src.ib_client import IBClient
 from src.ib_config import IBConfig
-from src.models import Account, LogLevel
+from src.models import Account, LogLevel, Opt
 
 TRADE_ENV_VARS = (
     "ORDER_TYPE",
@@ -22,6 +22,9 @@ TRADE_ENV_VARS = (
     "TP_PERCENT",
     "BUDGET_PERCENT",
     "DAILY_LOSS_PERCENT",
+    "OPT_MIN_VOLUME",
+    "OPT_MIN_DELTA",
+    "OPT_TARGET_DELTA",
 )
 
 
@@ -29,6 +32,10 @@ class FakeIB:
     def __init__(self):
         self.client = SimpleNamespace(getReqId=itertools.count(1).__next__)
         self.tickers: dict[str, Ticker] = {}
+        self.option_chains: dict[str, list[SimpleNamespace]] = {}
+        # Market data lines opened / cancelled, as contracts
+        self.subscribed: list = []
+        self.unsubscribed: list = []
         self.portfolio_items: list[PortfolioItem] = []
         self.open_trades: list[Trade] = []
         self.events: list[tuple[str, object, object]] = []
@@ -42,11 +49,30 @@ class FakeIB:
         ticker.bid, ticker.ask, ticker.last = bid, ask, last
         self.tickers[symbol] = ticker
 
+    def set_option_chain(self, symbol, strikes, expirations):
+        self.option_chains[symbol] = [
+            SimpleNamespace(
+                exchange="SMART",
+                tradingClass=symbol,
+                strikes=strikes,
+                expirations=expirations,
+            )
+        ]
+
     def reqMktData(self, contract, *args, **kwargs):
+        self.subscribed.append(contract)
+        if contract.secType == "OPT":
+            return Ticker(contract=contract)
         return self.tickers.get(contract.symbol, Ticker())
 
     def cancelMktData(self, contract):
-        pass
+        self.unsubscribed.append(contract)
+
+    async def reqTickersAsync(self, *contracts):
+        return [self.tickers.get(contract.symbol, Ticker()) for contract in contracts]
+
+    async def reqSecDefOptParamsAsync(self, underlyingSymbol, *args, **kwargs):
+        return self.option_chains.get(underlyingSymbol, [])
 
     async def qualifyContractsAsync(self, *contracts):
         for contract in contracts:
@@ -119,6 +145,7 @@ def client(ib, logs):
     client.ib = ib
     client.connected = True
     client.quote_wait = 0
+    client.greeks_wait = 0
     client.cancel_timeout = 0.2
     client.account = Account(account_id="DU1", cash_balance=10_000, net_liquidation=100_000)
     client.on_log = logs.append
@@ -127,3 +154,23 @@ def client(ib, logs):
 
 def messages(logs, level: LogLevel) -> list[str]:
     return [log.message for log in logs if log.level == level]
+
+
+def make_opt(**overrides) -> Opt:
+    """A liquid, tight-spread, 0.40-delta call that passes every default filter."""
+    fields = dict(
+        local_symbol="SPY 261009C00505000",
+        symbol="SPY",
+        strike=505.0,
+        right="C",
+        expiration="20261009",
+        bid=1.00,
+        ask=1.04,
+        volume=2000,
+        delta=0.40,
+        gamma=0.05,
+        implied_volatility=0.25,
+        open_interest=1000,
+    )
+    fields.update(overrides)
+    return Opt(**fields)

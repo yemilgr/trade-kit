@@ -1,6 +1,7 @@
 """Interactive Brokers client wrapper using ib_async."""
 
 import asyncio
+from collections import Counter
 from datetime import datetime
 from typing import Callable, Optional, List, Dict
 from ib_async import (
@@ -36,7 +37,7 @@ from .models import (
     LogLevel,
     LogLevelValue,
 )
-from .opt_utils import best_opt, _num
+from .opt_utils import CONTRACT_MULTIPLIER, num, rank_opts, reject_reason
 
 
 class IBClient:
@@ -57,6 +58,8 @@ class IBClient:
         self.connected = False
         # Seconds to let a market-data snapshot populate before reading it
         self.quote_wait: float = 1.0
+        # Seconds to let option greeks populate before reading the chain
+        self.greeks_wait: float = 2.0
         # Seconds to wait for IB to confirm bracket cancels before a Close
         self.cancel_timeout: float = 3.0
 
@@ -355,31 +358,7 @@ class IBClient:
             )
             return None
 
-    def daily_loss_limit_reached(self) -> bool:
-        """True if today's P&L loss has hit the configured daily-loss cap.
-
-        Compares IB's streamed daily P&L (realized + unrealized) against
-        net_liquidation * DAILY_LOSS_PERCENT/100. Disabled (returns False)
-        when the percent is unset or account/net-liq is unavailable, so
-        behavior is unchanged unless the user opts in.
-        """
-        pct = self.config.daily_loss_percent()
-        if not pct or not self.account or self.account.net_liquidation <= 0:
-            return False
-        limit = self.account.net_liquidation * (pct / 100)
-        return self.daily_pnl <= -limit
-
-    def budget(self) -> Optional[float]:
-        """Cash allotted to a single Open: BUDGET_PERCENT of current cash.
-
-        Returns None when BUDGET_PERCENT is unset or the account is unknown.
-        """
-        pct = self.config.budget_percent()
-        if not pct or not self.account:
-            return None
-        return self.account.cash_balance * (pct / 100)
-
-    async def open_stock(
+    async def open_equity_position(
         self, symbol: str, direction: Direction, quantity: Optional[int] = None
     ) -> Dict[str, Trade]:
         """Open a Long or Short stock position.
@@ -431,9 +410,7 @@ class IBClient:
                 if self.config.budget_percent()
                 else "BUDGET_PERCENT is not set"
             )
-            self._log(
-                LogLevel.ERROR, f"Quantity is blank and {reason}; order not sent"
-            )
+            self._log(LogLevel.ERROR, f"Quantity is blank and {reason}; order not sent")
             return {}
 
         quote = await self.get_quote(symbol)
@@ -442,7 +419,9 @@ class IBClient:
         side_price = quote.ask if direction is Direction.LONG else quote.bid
         entry_price = side_price or quote.last_price
         if entry_price <= 0:
-            self._log(LogLevel.ERROR, f"No price available for {symbol}; order not sent")
+            self._log(
+                LogLevel.ERROR, f"No price available for {symbol}; order not sent"
+            )
             return {}
         quantity = quantity or int(budget // entry_price)
         if quantity <= 0:
@@ -468,90 +447,96 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Failed to open {symbol}: {str(e)}")
             return {}
 
-    def _place_bracket(
+    async def open_option_position(
         self,
-        contract,
-        action: str,
-        quantity: int,
-        order_type: str,
-        entry_price: float,
+        option_chain: List[Opt],
+        action: str,  # "BUY" or "SELL"
+        order_type: str = "LMT",
+        quantity: Optional[int] = None,
+        budget: Optional[float] = None,
     ) -> Dict[str, Trade]:
-        """Place an Open plus its Stop Loss / Take Profit (when configured).
+        """Place a limit order for an option contract.
 
-        Protective legs sit on the losing / winning side of the entry for the
-        position's direction: below / above for a BUY, above / below for a SELL.
-        Only the last leg transmits, so IB activates the bracket atomically.
+        Args:
+            option_chain (List[Opt]): The list of option objects to trade
+            action (str): Order action - "BUY" or "SELL"
+            quantity (int, optional): Number of contracts to trade. If None, it will be calculated based on the budget.
 
         Returns:
-            The placed trades keyed by leg: "main", "stop_loss", "take_profit".
+            Dict[str, Trade]: A dictionary of placed trades keyed by option local symbol.
         """
-        sign = 1 if action == "BUY" else -1
-        protective_action = "SELL" if action == "BUY" else "BUY"
-        sl_pct = self.config.sl_percent()
-        tp_pct = self.config.tp_percent()
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return {}
 
-        if order_type.upper() == "MKT":
-            parent = MarketOrder(action=action, totalQuantity=quantity)
-        elif order_type.upper() == "LMT":
-            parent = LimitOrder(
-                action=action, totalQuantity=quantity, lmtPrice=entry_price
+        if action.upper() == "BUY" and self.daily_loss_limit_reached():
+            self._log(
+                LogLevel.WARNING,
+                f"Daily loss limit reached (day P&L {self.daily_pnl:.2f}); "
+                f"blocking new BUY orders",
             )
-        else:
-            raise ValueError(f"Unsupported order type: {order_type}")
-        parent.orderId = self.ib.client.getReqId()
-        parent.tif = "GTC"
-        legs: Dict[str, IBOrder] = {"main": parent}
+            return {}
 
-        if sl_pct:
-            sl_price = round(entry_price * (1 - sign * sl_pct / 100), 2)
-            legs["stop_loss"] = StopOrder(
-                action=protective_action, totalQuantity=quantity, stopPrice=sl_price
+        criteria = self.config.opt_criteria()
+        rejected = Counter()
+        for op in option_chain:
+            reason = reject_reason(op, budget, criteria)
+            if reason:
+                rejected[reason.split(" ", 1)[0]] += 1
+                self._log(LogLevel.DEBUG, f"Skipped {op.local_symbol}: {reason}")
+
+        ranked = rank_opts(option_chain, budget, criteria)
+        if not ranked:
+            summary = ", ".join(f"{n} {name}" for name, n in rejected.most_common())
+            self._log(
+                LogLevel.WARNING,
+                f"No suitable option among {len(option_chain)} strikes"
+                + (f" ({summary})" if summary else ""),
             )
-        if tp_pct:
-            tp_price = round(entry_price * (1 + sign * tp_pct / 100), 2)
-            legs["take_profit"] = LimitOrder(
-                action=protective_action, totalQuantity=quantity, lmtPrice=tp_price
-            )
+            return {}
 
-        for name, order in legs.items():
-            if name != "main":
-                order.orderId = self.ib.client.getReqId()
-                order.parentId = parent.orderId
-                order.tif = "GTC"
-            order.transmit = False
-        list(legs.values())[-1].transmit = True
+        option, score = ranked[0]
+        self._log(
+            LogLevel.INFO,
+            f"Selected {option.local_symbol}: score {score:.2f}, "
+            f"delta {num(option.delta):.2f}, {len(ranked)} of "
+            f"{len(option_chain)} strikes eligible",
+        )
 
-        trades = {
-            name: self.ib.placeOrder(contract, order) for name, order in legs.items()
-        }
+        # 1- Create option contract from Opt object
+        option_contract = Option(
+            symbol=option.symbol,
+            lastTradeDateOrContractMonth=option.expiration,
+            strike=option.strike,
+            right=option.right,
+            exchange="SMART",
+        )
+
+        # 2- Qualify the contract
+        await self.ib.qualifyContractsAsync(option_contract)
+        self._log(LogLevel.INFO, f"Qualified option: {option_contract.localSymbol}")
+
+        # 3- Create order
+        lmt_price = option.ask if action.upper() == "BUY" else option.bid
+
+        # Calculate quantity based on budget and limit price
+        contract_cost = lmt_price * CONTRACT_MULTIPLIER
+        quantity = quantity or (budget // contract_cost if budget and contract_cost > 0 else 1)  # type: ignore
 
         self._log(
             LogLevel.INFO,
-            f"{order_type} [{parent.orderId}] : {action} {quantity} "
-            f"{contract.localSymbol or contract.symbol} @ ${entry_price:.2f}",
+            f"Placing {order_type} order: {action} {quantity} contracts on {option.local_symbol}",
         )
-        if stop := legs.get("stop_loss"):
-            self._log(
-                LogLevel.INFO,
-                f" - SL [{stop.orderId}]: {protective_action} @ ${stop.auxPrice:.2f}",
-            )
-        if target := legs.get("take_profit"):
-            self._log(
-                LogLevel.INFO,
-                f" - TP [{target.orderId}]: {protective_action} @ ${target.lmtPrice:.2f}",
-            )
+
+        # 4- Place the Open with its Stop Loss / Take Profit
+        trades = self._place_bracket(
+            option_contract, action, quantity, order_type, lmt_price
+        )
+
+        # wait for orders to be processed
+        await asyncio.sleep(2)
 
         return trades
-
-    @staticmethod
-    async def _wait_until_done(trades: List[Trade], timeout: float) -> bool:
-        """Wait until every trade is done (filled/cancelled); False on timeout."""
-        deadline = asyncio.get_running_loop().time() + timeout
-        while not all(trade.isDone() for trade in trades):
-            if asyncio.get_running_loop().time() >= deadline:
-                return False
-            await asyncio.sleep(0.05)
-        return True
 
     async def close_position(self, position: Position) -> Optional[Order]:
         """Close an open position at market price.
@@ -657,7 +642,7 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Failed to close position: {str(e)}")
             return None
 
-    ###
+    ### OPTIONS UTILS ###
 
     async def get_opt_chain(
         self,
@@ -700,9 +685,13 @@ class IBClient:
         try:
             [stock_ticker] = await self.ib.reqTickersAsync(stock)
             ticker_current_price = stock_ticker.marketPrice()
-            self._log(LogLevel.INFO, f"Current price of {symbol}: {ticker_current_price}")
+            self._log(
+                LogLevel.INFO, f"Current price of {symbol}: {ticker_current_price}"
+            )
         except Exception as e:
-            self._log(LogLevel.ERROR, f"Failed to get stock price for {symbol}: {str(e)}")
+            self._log(
+                LogLevel.ERROR, f"Failed to get stock price for {symbol}: {str(e)}"
+            )
             return []
 
         # Step 2: Get option chains
@@ -793,138 +782,174 @@ class IBClient:
         # option_tickers: List[Ticker] = await self.ib.reqTickersAsync(*qualified_options)
 
         option_tickers: List[Ticker] = []
-        for opt in qualified_options:
-            option_tickers.append(
-                self.ib.reqMktData(
-                    opt,
-                    genericTickList="100,101,106",
-                    snapshot=False,
-                    regulatorySnapshot=False,
+        try:
+            for opt in qualified_options:
+                option_tickers.append(
+                    self.ib.reqMktData(
+                        opt,
+                        genericTickList="100,101,106",
+                        snapshot=False,
+                        regulatorySnapshot=False,
+                    )
                 )
-            )
 
-        # Wait a bit for greeks to populate
-        await asyncio.sleep(2)
+            # Wait a bit for greeks to populate
+            await asyncio.sleep(self.greeks_wait)
 
-        option_list: List[Opt] = []
-        for opt_ticker in option_tickers:
-            option_contract = opt_ticker.contract
-            option_list.append(
-                Opt(
-                    local_symbol=option_contract.localSymbol,
-                    symbol=option_contract.symbol,
-                    strike=option_contract.strike,
-                    right=option_contract.right,
-                    expiration=option_contract.lastTradeDateOrContractMonth,
-                    close=opt_ticker.close,
-                    bid=opt_ticker.bid,
-                    ask=opt_ticker.ask,
-                    volume=_num(opt_ticker.volume)
-                    or _num(
-                        opt_ticker.callVolume if right == "C" else opt_ticker.putVolume
-                    ),
-                    delta=(
-                        opt_ticker.modelGreeks.delta if opt_ticker.modelGreeks else 0.0
-                    ),
-                    gamma=(
-                        opt_ticker.modelGreeks.gamma if opt_ticker.modelGreeks else 0.0
-                    ),
-                    theta=(
-                        opt_ticker.modelGreeks.theta if opt_ticker.modelGreeks else 0.0
-                    ),
-                    vega=(
-                        opt_ticker.modelGreeks.vega if opt_ticker.modelGreeks else 0.0
-                    ),
-                    implied_volatility=(
-                        opt_ticker.modelGreeks.impliedVol
-                        if opt_ticker.modelGreeks
-                        else opt_ticker.impliedVolatility or 0.0
-                    ),
-                    open_interest=_num(
-                        opt_ticker.callOpenInterest
-                        if right == "C"
-                        else opt_ticker.putOpenInterest
-                    ),
-                )
-            )
+            option_list = [self._to_opt(ticker, right) for ticker in option_tickers]
+        finally:
+            # Each streaming line counts against IB's market data limit (~100),
+            # and the chain is only needed for this one selection.
+            for opt_ticker in option_tickers:
+                self.ib.cancelMktData(opt_ticker.contract)
 
         for option in option_list:
             self._log(LogLevel.DEBUG, str(option))
 
-        return option_list or []
+        return option_list
 
-    async def place_opt_order(
+    @staticmethod
+    def _to_opt(opt_ticker: Ticker, right: str) -> Opt:
+        """Snapshot an option ticker's quote and greeks into an Opt."""
+        option_contract = opt_ticker.contract
+        greeks = opt_ticker.modelGreeks
+        return Opt(
+            local_symbol=option_contract.localSymbol,
+            symbol=option_contract.symbol,
+            strike=option_contract.strike,
+            right=option_contract.right,
+            expiration=option_contract.lastTradeDateOrContractMonth,
+            close=opt_ticker.close,
+            bid=opt_ticker.bid,
+            ask=opt_ticker.ask,
+            volume=num(opt_ticker.volume)
+            or num(opt_ticker.callVolume if right == "C" else opt_ticker.putVolume),
+            delta=greeks.delta if greeks else 0.0,
+            gamma=greeks.gamma if greeks else 0.0,
+            theta=greeks.theta if greeks else 0.0,
+            vega=greeks.vega if greeks else 0.0,
+            implied_volatility=(
+                greeks.impliedVol if greeks else opt_ticker.impliedVolatility or 0.0
+            ),
+            open_interest=num(
+                opt_ticker.callOpenInterest
+                if right == "C"
+                else opt_ticker.putOpenInterest
+            ),
+        )
+
+    ### PRIVATE HELPERS ###
+
+    @staticmethod
+    async def _wait_until_done(trades: List[Trade], timeout: float) -> bool:
+        """Wait until every trade is done (filled/cancelled); False on timeout."""
+        deadline = asyncio.get_running_loop().time() + timeout
+        while not all(trade.isDone() for trade in trades):
+            if asyncio.get_running_loop().time() >= deadline:
+                return False
+            await asyncio.sleep(0.05)
+        return True
+
+    def _place_bracket(
         self,
-        option_chain: List[Opt],
-        action: str,  # "BUY" or "SELL"
-        order_type: str = "LMT",
-        quantity: Optional[int] = None,
-        budget: Optional[float] = None,
+        contract,
+        action: str,
+        quantity: int,
+        order_type: str,
+        entry_price: float,
     ) -> Dict[str, Trade]:
-        """Place a limit order for an option contract.
+        """Place an Open plus its Stop Loss / Take Profit (when configured).
 
-        Args:
-            option (Opt): The option object to trade
-            action (str): Order action - "BUY" or "SELL"
-            quantity (int): Number of contracts to trade
+        Protective legs sit on the losing / winning side of the entry for the
+        position's direction: below / above for a BUY, above / below for a SELL.
+        Only the last leg transmits, so IB activates the bracket atomically.
 
         Returns:
-            Trade: The placed trade object containing order details
+            The placed trades keyed by leg: "main", "stop_loss", "take_profit".
         """
-        if not self.connected:
-            self._log(LogLevel.ERROR, "Not connected to IB")
-            return {}
+        sign = 1 if action == "BUY" else -1
+        protective_action = "SELL" if action == "BUY" else "BUY"
+        sl_pct = self.config.sl_percent()
+        tp_pct = self.config.tp_percent()
 
-        if action.upper() == "BUY" and self.daily_loss_limit_reached():
-            self._log(
-                LogLevel.WARNING,
-                f"Daily loss limit reached (day P&L {self.daily_pnl:.2f}); "
-                f"blocking new BUY orders",
+        if order_type.upper() == "MKT":
+            parent = MarketOrder(action=action, totalQuantity=quantity)
+        elif order_type.upper() == "LMT":
+            parent = LimitOrder(
+                action=action, totalQuantity=quantity, lmtPrice=entry_price
             )
-            return {}
+        else:
+            raise ValueError(f"Unsupported order type: {order_type}")
+        parent.orderId = self.ib.client.getReqId()
+        parent.tif = "GTC"
+        legs: Dict[str, IBOrder] = {"main": parent}
 
-        option = best_opt(options=option_chain, budget=budget)
-        if not option:
-            self._log(LogLevel.ERROR, "No suitable option found to place order")
-            return {}
+        if sl_pct:
+            sl_price = round(entry_price * (1 - sign * sl_pct / 100), 2)
+            legs["stop_loss"] = StopOrder(
+                action=protective_action, totalQuantity=quantity, stopPrice=sl_price
+            )
+        if tp_pct:
+            tp_price = round(entry_price * (1 + sign * tp_pct / 100), 2)
+            legs["take_profit"] = LimitOrder(
+                action=protective_action, totalQuantity=quantity, lmtPrice=tp_price
+            )
 
-        # 1- Create option contract from Opt object
-        option_contract = Option(
-            symbol=option.symbol,
-            lastTradeDateOrContractMonth=option.expiration,
-            strike=option.strike,
-            right=option.right,
-            exchange="SMART",
-        )
+        for name, order in legs.items():
+            if name != "main":
+                order.orderId = self.ib.client.getReqId()
+                order.parentId = parent.orderId
+                order.tif = "GTC"
+            order.transmit = False
+        list(legs.values())[-1].transmit = True
 
-        # 2- Qualify the contract
-        await self.ib.qualifyContractsAsync(option_contract)
-        self._log(LogLevel.INFO, f"Qualified option: {option_contract.localSymbol}")
-
-        # 3- Create order
-        lmt_price = option.ask if action.upper() == "BUY" else option.bid
-
-        # Calculate quantity based on budget and limit price
-        quantity = quantity or (
-            budget // (lmt_price * 100) if budget and lmt_price > 0 else 1
-        )
+        trades = {
+            name: self.ib.placeOrder(contract, order) for name, order in legs.items()
+        }
 
         self._log(
             LogLevel.INFO,
-            f"Placing {order_type} order: {action} {quantity} contracts on {option.local_symbol}",
+            f"{order_type} [{parent.orderId}] : {action} {quantity} "
+            f"{contract.localSymbol or contract.symbol} @ ${entry_price:.2f}",
         )
-
-        # 4- Place the Open with its Stop Loss / Take Profit
-        trades = self._place_bracket(
-            option_contract, action, quantity, order_type, lmt_price
-        )
-
-        # wait for orders to be processed
-        await asyncio.sleep(2)
+        if stop := legs.get("stop_loss"):
+            self._log(
+                LogLevel.INFO,
+                f" - SL [{stop.orderId}]: {protective_action} @ ${stop.auxPrice:.2f}",
+            )
+        if target := legs.get("take_profit"):
+            self._log(
+                LogLevel.INFO,
+                f" - TP [{target.orderId}]: {protective_action} @ ${target.lmtPrice:.2f}",
+            )
 
         return trades
 
-    ### Events ###
+    def daily_loss_limit_reached(self) -> bool:
+        """True if today's P&L loss has hit the configured daily-loss cap.
+
+        Compares IB's streamed daily P&L (realized + unrealized) against
+        net_liquidation * DAILY_LOSS_PERCENT/100. Disabled (returns False)
+        when the percent is unset or account/net-liq is unavailable, so
+        behavior is unchanged unless the user opts in.
+        """
+        pct = self.config.daily_loss_percent()
+        if not pct or not self.account or self.account.net_liquidation <= 0:
+            return False
+        limit = self.account.net_liquidation * (pct / 100)
+        return self.daily_pnl <= -limit
+
+    def budget(self) -> Optional[float]:
+        """Cash allotted to a single Open: BUDGET_PERCENT of current cash.
+
+        Returns None when BUDGET_PERCENT is unset or the account is unknown.
+        """
+        pct = self.config.budget_percent()
+        if not pct or not self.account:
+            return None
+        return self.account.cash_balance * (pct / 100)
+
+    ### EVENTS ###
 
     def _on_account_summary(self, value: AccountValue):
         """Callback for account summary updates."""

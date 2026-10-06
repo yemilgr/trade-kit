@@ -2,9 +2,11 @@
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from dotenv import load_dotenv
+
+from .opt_utils import DEFAULT_CRITERIA, OptCriteria
 
 
 def config_dir() -> Path:
@@ -35,6 +37,14 @@ def load_env() -> Path | None:
             load_dotenv(path)
             return path
     return None
+
+
+def _env_number(name: str, cast: type, default=None):
+    """Parse env var `name` with `cast`, or `default` if it is unset or invalid."""
+    try:
+        return cast(os.getenv(name))
+    except (TypeError, ValueError):
+        return default
 
 
 # Load environment variables from .env file
@@ -89,10 +99,7 @@ class IBConfig:
         Returns:
             float: Stop loss percentage.
         """
-        try:
-            return int(os.getenv("SL_PERCENT"))
-        except TypeError or ValueError:
-            return None
+        return _env_number("SL_PERCENT", int)
 
     @classmethod
     def tp_percent(cls) -> int | None:
@@ -101,10 +108,7 @@ class IBConfig:
         Returns:
             float: Take profit percentage.
         """
-        try:
-            return int(os.getenv("TP_PERCENT"))
-        except TypeError or ValueError:
-            return None
+        return _env_number("TP_PERCENT", int)
 
     @classmethod
     def budget_percent(cls) -> int | None:
@@ -113,10 +117,7 @@ class IBConfig:
         Returns:
             float: Budget percentage.
         """
-        try:
-            return int(os.getenv("BUDGET_PERCENT"))
-        except TypeError or ValueError:
-            return None
+        return _env_number("BUDGET_PERCENT", int)
 
     @classmethod
     def daily_loss_percent(cls) -> int | None:
@@ -126,10 +127,7 @@ class IBConfig:
             int | None: Daily loss limit percentage, or None if unset/invalid
                 (in which case the daily loss guard is disabled).
         """
-        try:
-            return int(os.getenv("DAILY_LOSS_PERCENT"))
-        except TypeError or ValueError:
-            return None
+        return _env_number("DAILY_LOSS_PERCENT", int)
 
     def order_type(self) -> str:
         """Load order type from environment variables.
@@ -145,10 +143,7 @@ class IBConfig:
         Returns:
             int: Number of strikes.
         """
-        try:
-            return int(os.getenv("NUM_STRIKES", 20))
-        except TypeError or ValueError:
-            return 20
+        return _env_number("NUM_STRIKES", int, 20)
 
     def allow_0dte(self) -> bool:
         """Whether same-day expiration (0DTE) options are allowed.
@@ -161,6 +156,33 @@ class IBConfig:
         if value is None:
             return True
         return value.strip().lower() in ("true", "1", "yes", "on")
+
+    def opt_criteria(self) -> OptCriteria:
+        """Option selection criteria, with overrides from the environment.
+
+        OPT_MIN_VOLUME, OPT_MIN_DELTA and OPT_TARGET_DELTA; an unset or invalid
+        value keeps its default. The two deltas fall back together unless
+        0 < OPT_MIN_DELTA < OPT_TARGET_DELTA < 1.
+
+        Returns:
+            OptCriteria: Thresholds for best_opt() / rank_opts().
+        """
+        min_volume = _env_number("OPT_MIN_VOLUME", int, DEFAULT_CRITERIA.min_volume)
+        if min_volume < 0:
+            min_volume = DEFAULT_CRITERIA.min_volume
+        min_delta = _env_number("OPT_MIN_DELTA", float, DEFAULT_CRITERIA.min_abs_delta)
+        target_delta = _env_number(
+            "OPT_TARGET_DELTA", float, DEFAULT_CRITERIA.target_delta
+        )
+        if not 0 < min_delta < target_delta < 1:
+            min_delta = DEFAULT_CRITERIA.min_abs_delta
+            target_delta = DEFAULT_CRITERIA.target_delta
+        return replace(
+            DEFAULT_CRITERIA,
+            min_volume=min_volume,
+            min_abs_delta=min_delta,
+            target_delta=target_delta,
+        )
 
     @classmethod
     def log_level(cls) -> str:
