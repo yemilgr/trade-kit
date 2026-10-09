@@ -45,7 +45,7 @@ A message from a watched Telegram chat that the classifier recognised as someone
 _Avoid_: Alert, call (ambiguous with call options), trade
 
 **Signal Action**:
-What a Signal announces: *open*, *partial close* or *close*. These describe the announcer's trade, not the trader's own Open or Close.
+What a Signal announces: _open_, _partial_ or _close_. These describe the announcer's trade, not the trader's own Open or Close.
 _Avoid_: Open, Close (reserved for the trader's own actions)
 
 **Watched Chat**:

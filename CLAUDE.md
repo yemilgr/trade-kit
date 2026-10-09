@@ -21,7 +21,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 ## Environment Configuration (`.env`)
 
 | Variable | Default | Description |
-|---|---|---|
+| --- | --- | --- |
 | `IB_HOST` | `127.0.0.1` | TWS/Gateway host |
 | `IB_PORT` | `4002` | 7497=paper TWS, 7496=live TWS, 4002=paper Gateway, 4001=live Gateway |
 | `IB_CLIENT_ID` | `1` | IB client ID |
@@ -64,7 +64,7 @@ Real environment variables always override the file. The activity log shows whic
 - **`src/opt_utils.py`** — Pure option selection, configured by a frozen `OptCriteria` (built from `.env` by `IBConfig.opt_criteria()`). `reject_reason(op, budget, criteria)` applies the filters and names the first one failed (`quote`, `volume`, `spread`, `oi`, `delta`, `budget`): no bid/ask, volume < 500, spread > 10% *and* > $0.05, OI < 0 (off: 0DTE OI lags), \|delta\| < 0.30, ask × 100 > budget. `rank_opts()` scores the survivors (best first, ties keep chain order) and `best_opt()` returns the top one. Score = greeks 50% (0.75 · delta peaking at `target_delta` and reaching 0 at the floor, 0.25 · gamma / max gamma) + volume 15% (log scale from the volume floor to the busiest strike) + spread 15% (1 − spread% / 10%) + IV 20% (lowest IV / IV; IV ≤ 0 is treated as missing and gets the mean). `num()` sanitizes NaN/None ticker values.
 - **`src/telegram_config.py`** — `TelegramConfig.from_env()`; `missing()` returns why the Signal feed can't run (credentials, TypeSafe key, empty `TG_CHATS`) or None.
 - **`src/telegram_feed.py`** — `TelegramFeed` wraps Telethon (user account). Set `on_log`, `on_signal`, `on_status` before `start()`; `start()` never raises and ends in a `SignalFeedStatus`. `handle_message()` is the test seam (filters empty / >100-char texts, classifies, reports, notifies). Telethon's own warnings are routed to `on_log` so they don't write to stderr under the TUI. `use_lazy_tasks()` resets the loop's task factory: Textual's `App.run_async()` installs `asyncio.eager_task_factory`, under which Telethon's `connect()` hangs forever and anyio (TypeSafe SDK → httpx2) fails every classification with a cancel-scope `RuntimeError`. Don't wrap the factory instead: anyio only bypasses the stock eager factory, which it detects by identity. `run_test()` never installs that factory, so only the `*_on_textual_loop` unit tests in `tests/test_telegram_feed.py` guard this. Also `login()` / `list_chats()` for the CLI flags.
-- **`src/signal_classifier.py`** — `SignalClassifier.classify()` asks Jev for action (open / partial_close / close / other) and instrument (options / shares); below `TRADE_ACTION_THRESHOLD` counts as other. Raises `ClassificationError` on API failure.
+- **`src/signal_classifier.py`** — `SignalClassifier.classify()` asks Jev for action (open / partial / close / other) and instrument (options / shares); below `TRADE_ACTION_THRESHOLD` counts as other. Raises `ClassificationError` on API failure.
 - **`src/notifier.py`** — `DesktopNotifier.notify(signal)` shows a macOS toast via `osascript` (texts passed as argv, not interpolated). Raises `NotificationError`.
 - **`app.py`** — `TradingApp(App)` is the Textual entry point. Wires `IBConfig` → `IBClient` → UI callbacks. All async actions use `@work(exclusive=True)`.
 - **`app.tcss`** — Textual CSS for the TUI layout.
@@ -105,7 +105,7 @@ Footer             ← key binding hints
 ### Keyboard shortcuts
 
 | Key | Action |
-|-----|--------|
+| ----- | -------- |
 | `c` | Buy call option (opens modal) |
 | `p` | Buy put option (opens modal) |
 | `b` | Open long stock (opens modal; blank quantity = sized from budget) |

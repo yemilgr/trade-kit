@@ -39,7 +39,7 @@ from src.telegram_feed import TelegramFeed
 
 SIGNAL_STYLES = {
     SignalAction.OPEN: "bold #00ff41",
-    SignalAction.PARTIAL_CLOSE: "bold #ffaa00",
+    SignalAction.PARTIAL: "bold #ffaa00",
     SignalAction.CLOSE: "bold #ff4444",
 }
 

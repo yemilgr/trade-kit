@@ -24,7 +24,7 @@ QUESTIONS = {
             "close": "Exiting the whole position: "
             '"cerré", "vendí todo", "fuera de NVDA", "STC all", "sold the rest", "out SPY" '
             '"closed", "all out", "stopped out".',
-            "partial_close": "Selling or trimming only part of the position and keeping "
+            "partial": "Selling or trimming only part of the position and keeping "
             'the rest: "vendí la mitad", "tomé parciales", "trim", "sold 50%", "Cierro 1/2 HPE 65c a 1.25 lmt"'
             '"took some profits", "scaling out", "runners left".',
             "other": "No trade action: a moved stop, a P&L update, a watchlist or idea "

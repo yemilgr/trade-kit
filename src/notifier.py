@@ -12,12 +12,12 @@ from .models import Signal, SignalAction
 TITLES = {
     SignalAction.OPEN: "🟢 OPEN",
     SignalAction.CLOSE: "🔴 CLOSE",
-    SignalAction.PARTIAL_CLOSE: "🟡 PARTIAL CLOSE",
+    SignalAction.PARTIAL: "🟡 PARTIAL",
 }
 SOUNDS = {
     SignalAction.OPEN: "Glass",
     SignalAction.CLOSE: "Basso",
-    SignalAction.PARTIAL_CLOSE: "Pop",
+    SignalAction.PARTIAL: "Pop",
 }
 
 # Texts are passed as argv instead of being interpolated into the script, so

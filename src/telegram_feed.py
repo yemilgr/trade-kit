@@ -205,11 +205,7 @@ class TelegramFeed:
             instrument=result.instrument,
             probability=result.probability,
         )
-        self._log(
-            LogLevel.INFO,
-            f"SIGNAL {signal.action.label} {signal.instrument or '?'} "
-            f"(p={signal.probability:.2f}) {prefix}",
-        )
+
         if self.on_signal:
             self.on_signal(signal)
 

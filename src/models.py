@@ -255,7 +255,7 @@ class SignalAction(Enum):
     """What a Signal announces about someone else's trade (never our own Open/Close)."""
 
     OPEN = "open"
-    PARTIAL_CLOSE = "partial_close"
+    PARTIAL = "partial"
     CLOSE = "close"
 
     @property
