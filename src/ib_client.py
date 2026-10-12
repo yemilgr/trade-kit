@@ -525,7 +525,8 @@ class IBClient:
         self._log(LogLevel.INFO, f"Qualified option: {option_contract.localSymbol}")
 
         # 3- Create order
-        lmt_price = option.ask if action.upper() == "BUY" else option.bid
+        # lmt_price = option.ask if action.upper() == "BUY" else option.bid
+        lmt_price = round(option.mid, 2)
 
         # Calculate quantity based on budget and limit price
         contract_cost = lmt_price * CONTRACT_MULTIPLIER
@@ -810,9 +811,6 @@ class IBClient:
             # and the chain is only needed for this one selection.
             for opt_ticker in option_tickers:
                 self.ib.cancelMktData(opt_ticker.contract)
-
-        for option in option_list:
-            self._log(LogLevel.DEBUG, str(option))
 
         return option_list
 

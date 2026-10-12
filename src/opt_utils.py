@@ -26,7 +26,7 @@ class OptCriteria:
     # ...unless the absolute spread is tight (cheap options: one tick is a large
     # % even when the real cost is a couple of cents).
     max_spread_abs: float = 0.05
-    min_abs_delta: float = 0.30  # Reject far-OTM lottery tickets
+    min_abs_delta: float = 0.25  # Reject far-OTM lottery tickets
     target_delta: float = 0.40  # |delta| that scores best; 0 at min_abs_delta
 
     w_greeks: float = 0.5  # Delta is the directional bet -> dominates
