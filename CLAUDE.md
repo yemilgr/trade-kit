@@ -100,7 +100,7 @@ main_container
     positions_panel  ← DataTable (row cursor; x/Enter closes selected position)
     orders_panel     ← DataTable (append-only order activity log)
   right_col
-    log_panel        ← scrollable activity log (last 40 of 1000 messages)
+    log_panel        ← activity log, newest first (last 200); title pinned, lines scroll
     signals_panel    ← Telegram Signals, newest first; title shows SignalFeedStatus
 Footer             ← key binding hints
 ```

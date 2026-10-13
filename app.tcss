@@ -124,6 +124,10 @@ Screen {
     background: #020202;
 }
 
+#logs_scroll {
+    height: 1fr;
+}
+
 #logs_content {
     padding: 0 1;
     color: #aaaaaa;

@@ -44,6 +44,13 @@ SIGNAL_STYLES = {
     SignalAction.CLOSE: "bold #ff4444",
 }
 
+LOG_STYLES = {
+    LogLevel.ERROR: ("ERR ", "red"),
+    LogLevel.WARNING: ("WARN", "yellow"),
+    LogLevel.DEBUG: ("DBG ", "dim"),
+    LogLevel.INFO: ("INFO", "white"),
+}
+
 
 class ConfirmOptionOrderScreen(ModalScreen[bool]):
     """Modal dialog for option order confirmation."""
@@ -312,8 +319,8 @@ class TradingApp(App):
         super().__init__()
         self.config = IBConfig.from_env()
         self.client = IBClient(self.config)
-        self.log_messages: list[LogMessage] = []
-        self.max_logs = 1000
+        self.log_messages: list[LogMessage] = []  # newest first
+        self.max_logs = 200
         self._positions: list[Position] = []
 
         self.client.on_log = self.on_log
@@ -392,9 +399,10 @@ class TradingApp(App):
                     yield orders_table
 
             with Vertical(id="right_col"):
-                with ScrollableContainer(id="log_panel", classes="panel"):
+                with Container(id="log_panel", classes="panel"):
                     yield Static("ACTIVITY LOG", classes="panel_title")
-                    yield Static("", id="logs_content")
+                    with ScrollableContainer(id="logs_scroll"):
+                        yield Static("", id="logs_content")
 
                 with Container(id="signals_panel", classes="panel"):
                     yield Static(
@@ -466,25 +474,17 @@ class TradingApp(App):
             status.remove_class("status_connected")
 
     def on_log(self, log_msg: LogMessage):
-        self.log_messages.append(log_msg)
-        if len(self.log_messages) > self.max_logs:
-            self.log_messages = self.log_messages[-self.max_logs :]
+        self.log_messages.insert(0, log_msg)
+        del self.log_messages[self.max_logs :]
 
-        lines = []
-        for msg in self.log_messages[-40:]:
+        lines = Text()
+        for i, msg in enumerate(self.log_messages):
+            if i:
+                lines.append("\n")
+            tag, style = LOG_STYLES[msg.level]
             time_str = msg.timestamp.strftime("%H:%M:%S")
-            # Escape Rich markup in message text
-            text = msg.message.replace("[", "\\[")
-            if msg.level == LogLevel.ERROR:
-                lines.append(f"[red]{time_str} ERR  {text}[/red]")
-            elif msg.level == LogLevel.WARNING:
-                lines.append(f"[yellow]{time_str} WARN {text}[/yellow]")
-            elif msg.level == LogLevel.DEBUG:
-                lines.append(f"[dim]{time_str} DBG  {text}[/dim]")
-            else:
-                lines.append(f"[white]{time_str} INFO {text}[/white]")
-
-        self.query_one("#logs_content", Static).update("\n".join(lines))
+            lines.append(f"{time_str} {tag} {msg.message}", style=style)
+        self.query_one("#logs_content", Static).update(lines)
 
     @staticmethod
     def signals_title(status: SignalFeedStatus) -> str:
@@ -591,6 +591,7 @@ class TradingApp(App):
     def action_clear_logs(self):
         self.log_messages.clear()
         self.query_one("#logs_content", Static).update("")
+        self.query_one("#logs_scroll", ScrollableContainer).scroll_home(animate=False)
 
     @work(exclusive=True)
     async def action_order_call(self):
