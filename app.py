@@ -308,11 +308,11 @@ class TradingApp(App):
         ("r", "reconnect", "Reconnect"),
         ("c", "order_call", "Call"),
         ("p", "order_put", "Put"),
-        ("b", "open_long", "Long Stock"),
+        ("l", "open_long", "Long Stock"),
         ("s", "open_short", "Short Stock"),
         ("x", "close_position", "Close Pos"),
         Binding("enter", "close_position", "Close Pos", show=False),
-        ("l", "clear_logs", "Clear Log"),
+        ("ctrl+c", "clear_logs", "Clear Log"),
     ]
 
     def __init__(self):
