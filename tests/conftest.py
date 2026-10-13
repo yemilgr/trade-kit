@@ -18,9 +18,9 @@ from src.models import Account, LogLevel, Opt
 
 TRADE_ENV_VARS = (
     "ORDER_TYPE",
-    "SL_PERCENT",
-    "TP_PERCENT",
-    "BUDGET_PERCENT",
+    "ORDER_SL_PERCENT",
+    "ORDER_TP_PERCENT",
+    "ORDER_BUDGET_PERCENT",
     "DAILY_LOSS_PERCENT",
     "OPT_MIN_VOLUME",
     "OPT_MIN_DELTA",
@@ -101,7 +101,9 @@ class FakeIB:
         )
 
     def resting_order(self, contract, order):
-        trade = Trade(contract=contract, order=order, orderStatus=OrderStatus(status="Submitted"))
+        trade = Trade(
+            contract=contract, order=order, orderStatus=OrderStatus(status="Submitted")
+        )
         self.open_trades.append(trade)
         return trade
 
@@ -113,7 +115,9 @@ class FakeIB:
 
     def placeOrder(self, contract, order):
         self.events.append(("place", contract, order))
-        return Trade(contract=contract, order=order, orderStatus=OrderStatus(status="Submitted"))
+        return Trade(
+            contract=contract, order=order, orderStatus=OrderStatus(status="Submitted")
+        )
 
     def cancelOrder(self, order):
         self.events.append(("cancel", None, order))
@@ -128,7 +132,11 @@ class FakeIB:
 
     @property
     def placed(self):
-        return [(contract, order) for kind, contract, order in self.events if kind == "place"]
+        return [
+            (contract, order)
+            for kind, contract, order in self.events
+            if kind == "place"
+        ]
 
     @property
     def cancelled(self):
@@ -160,7 +168,9 @@ def client(ib, logs):
     client.quote_wait = 0
     client.greeks_wait = 0
     client.cancel_timeout = 0.2
-    client.account = Account(account_id="DU1", cash_balance=10_000, net_liquidation=100_000)
+    client.account = Account(
+        account_id="DU1", cash_balance=10_000, net_liquidation=100_000
+    )
     client.on_log = logs.append
     return client
 

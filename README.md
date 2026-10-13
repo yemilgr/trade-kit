@@ -24,11 +24,13 @@ A simple, safety-focused terminal UI application for Interactive Brokers trading
 2. Install [uv](https://docs.astral.sh/uv/) if you don't have it
 
 3. Install dependencies (creates `.venv/` automatically):
+
    ```bash
    uv sync
    ```
 
 4. Configure your connection:
+
    ```bash
    cp .env.example .env
    # Edit .env with your IB connection settings
@@ -75,8 +77,8 @@ uv run app.py
 3. **Check Positions**: Scroll through your open positions.
 4. **Get Quotes**: Enter a symbol (e.g., AAPL) and click "Subscribe" for real-time data.
 5. **Open Stock Positions**: `b` opens a long, `s` opens a short.
-   - Enter the symbol; leave quantity blank to size the trade from `BUDGET_PERCENT`
-   - SL/TP brackets follow `SL_PERCENT` / `TP_PERCENT` (inverted for shorts)
+   - Enter the symbol; leave quantity blank to size the trade from `ORDER_BUDGET_PERCENT`
+   - SL/TP brackets follow `ORDER_SL_PERCENT` / `ORDER_TP_PERCENT` (inverted for shorts)
 6. **Close Positions**: select a row and press `x` / Enter (its SL/TP are cancelled first).
 
 ## Safety Features
@@ -106,17 +108,20 @@ trading_tui/
 ## Troubleshooting
 
 **Connection fails:**
+
 - Ensure TWS/IB Gateway is running
 - Check port number (7497 for paper, 7496 for live)
 - Verify API settings in TWS (socket clients enabled)
 - Check firewall settings
 
 **No market data:**
+
 - Ensure you have market data subscriptions in your IB account
 - Some symbols require specific data permissions
 - Paper trading accounts have limited real-time data
 
 **Orders not working:**
+
 - Verify API is not set to "Read-Only" in TWS
 - Ensure you're connected to the correct account (paper vs. live)
 - Check account has sufficient buying power

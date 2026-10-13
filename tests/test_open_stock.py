@@ -22,7 +22,7 @@ async def test_open_long_with_quantity_sends_limit_buy_at_ask(client, ib):
 async def test_blank_quantity_buys_as_many_whole_shares_as_the_budget_affords(
     client, ib, monkeypatch
 ):
-    monkeypatch.setenv("BUDGET_PERCENT", "10")  # 10% of $10,000 cash = $1,000
+    monkeypatch.setenv("ORDER_BUDGET_PERCENT", "10")  # 10% of $10,000 cash = $1,000
     ib.set_quote("AMD", bid=30.4, ask=30.5)
 
     await client.open_equity_position("AMD", Direction.LONG)
@@ -34,8 +34,8 @@ async def test_blank_quantity_buys_as_many_whole_shares_as_the_budget_affords(
 async def test_open_long_attaches_stop_below_and_take_profit_above_entry(
     client, ib, monkeypatch
 ):
-    monkeypatch.setenv("SL_PERCENT", "10")
-    monkeypatch.setenv("TP_PERCENT", "20")
+    monkeypatch.setenv("ORDER_SL_PERCENT", "10")
+    monkeypatch.setenv("ORDER_TP_PERCENT", "20")
     ib.set_quote("AAPL", bid=99.9, ask=100.0)
 
     await client.open_equity_position("AAPL", Direction.LONG, quantity=5)
@@ -52,8 +52,8 @@ async def test_open_long_attaches_stop_below_and_take_profit_above_entry(
 async def test_open_short_sells_at_bid_with_stop_above_and_take_profit_below(
     client, ib, monkeypatch
 ):
-    monkeypatch.setenv("SL_PERCENT", "10")
-    monkeypatch.setenv("TP_PERCENT", "20")
+    monkeypatch.setenv("ORDER_SL_PERCENT", "10")
+    monkeypatch.setenv("ORDER_TP_PERCENT", "20")
     ib.set_quote("TSLA", bid=200.0, ask=200.2)
 
     await client.open_equity_position("TSLA", Direction.SHORT, quantity=3)
@@ -68,7 +68,7 @@ async def test_market_order_type_sends_market_open_with_bracket_off_entry_quote(
     client, ib, monkeypatch
 ):
     monkeypatch.setenv("ORDER_TYPE", "MKT")
-    monkeypatch.setenv("SL_PERCENT", "5")
+    monkeypatch.setenv("ORDER_SL_PERCENT", "5")
     ib.set_quote("MSFT", bid=399.0, ask=400.0)
 
     await client.open_equity_position("MSFT", Direction.LONG, quantity=1)
@@ -103,11 +103,13 @@ async def test_blank_quantity_without_a_budget_is_rejected(client, ib, logs):
     await client.open_equity_position("AAPL", Direction.LONG)
 
     assert ib.placed == []
-    assert any("BUDGET_PERCENT" in m for m in messages(logs, LogLevel.ERROR))
+    assert any("ORDER_BUDGET_PERCENT" in m for m in messages(logs, LogLevel.ERROR))
 
 
-async def test_budget_too_small_for_one_share_is_rejected(client, ib, logs, monkeypatch):
-    monkeypatch.setenv("BUDGET_PERCENT", "2")  # $200 of $10,000 cash
+async def test_budget_too_small_for_one_share_is_rejected(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_BUDGET_PERCENT", "2")  # $200 of $10,000 cash
     ib.set_quote("AVGO", bid=499.0, ask=500.0)
 
     await client.open_equity_position("AVGO", Direction.LONG)
@@ -151,7 +153,7 @@ async def test_open_in_the_same_direction_adds_to_the_position(client, ib):
 async def test_non_positive_quantity_is_rejected_rather_than_auto_sized(
     client, ib, logs, monkeypatch
 ):
-    monkeypatch.setenv("BUDGET_PERCENT", "10")
+    monkeypatch.setenv("ORDER_BUDGET_PERCENT", "10")
     ib.set_quote("AAPL", bid=99.9, ask=100.0)
 
     await client.open_equity_position("AAPL", Direction.LONG, quantity=0)

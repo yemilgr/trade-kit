@@ -59,8 +59,8 @@ def test_unparsable_trade_settings_read_as_unset_instead_of_raising(
     config, monkeypatch
 ):
     # Regression: `except TypeError or ValueError` only caught TypeError.
-    monkeypatch.setenv("SL_PERCENT", "abc")
-    monkeypatch.setenv("NUM_STRIKES", "many")
+    monkeypatch.setenv("ORDER_SL_PERCENT", "abc")
+    monkeypatch.setenv("OPT_NUM_STRIKES", "many")
 
     assert config.sl_percent() is None
     assert config.number_of_strikes() == 20

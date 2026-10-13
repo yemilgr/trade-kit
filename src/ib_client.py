@@ -416,7 +416,7 @@ class IBClient:
             reason = (
                 "account cash is unavailable"
                 if self.config.budget_percent()
-                else "BUDGET_PERCENT is not set"
+                else "ORDER_BUDGET_PERCENT is not set"
             )
             self._log(LogLevel.ERROR, f"Quantity is blank and {reason}; order not sent")
             return {}
@@ -946,9 +946,9 @@ class IBClient:
         return self.daily_pnl <= -limit
 
     def budget(self) -> Optional[float]:
-        """Cash allotted to a single Open: BUDGET_PERCENT of current cash.
+        """Cash allotted to a single Open: ORDER_BUDGET_PERCENT of current cash.
 
-        Returns None when BUDGET_PERCENT is unset or the account is unknown.
+        Returns None when ORDER_BUDGET_PERCENT is unset or the account is unknown.
         """
         pct = self.config.budget_percent()
         if not pct or not self.account:

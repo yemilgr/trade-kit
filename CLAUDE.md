@@ -27,12 +27,12 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `IB_CLIENT_ID` | `1` | IB client ID |
 | `LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR |
 | `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices at the ask (long) / bid (short) |
-| `SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
-| `TP_PERCENT` | *(unset)* | Take profit % |
-| `BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank |
+| `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
+| `ORDER_TP_PERCENT` | *(unset)* | Take profit % |
+| `ORDER_BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank |
 | `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Unset = disabled |
-| `NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
-| `ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
+| `OPT_NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
+| `OPT_ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
 | `OPT_MIN_VOLUME` | `500` | Minimum contract volume for option selection (~1000 for index 0DTE) |
 | `OPT_MIN_DELTA` | `0.30` | Minimum \|delta\| for option selection; scores 0 on the delta component |
 | `OPT_TARGET_DELTA` | `0.40` | \|delta\| that scores best. Both deltas fall back to defaults unless `0 < OPT_MIN_DELTA < OPT_TARGET_DELTA < 1` |

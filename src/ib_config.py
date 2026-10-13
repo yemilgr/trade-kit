@@ -99,7 +99,7 @@ class IBConfig:
         Returns:
             float: Stop loss percentage.
         """
-        return _env_number("SL_PERCENT", int)
+        return _env_number("ORDER_SL_PERCENT", int)
 
     @classmethod
     def tp_percent(cls) -> int | None:
@@ -108,7 +108,7 @@ class IBConfig:
         Returns:
             float: Take profit percentage.
         """
-        return _env_number("TP_PERCENT", int)
+        return _env_number("ORDER_TP_PERCENT", int)
 
     @classmethod
     def budget_percent(cls) -> int | None:
@@ -117,7 +117,7 @@ class IBConfig:
         Returns:
             float: Budget percentage.
         """
-        return _env_number("BUDGET_PERCENT", int)
+        return _env_number("ORDER_BUDGET_PERCENT", int)
 
     @classmethod
     def daily_loss_percent(cls) -> int | None:
@@ -143,7 +143,7 @@ class IBConfig:
         Returns:
             int: Number of strikes.
         """
-        return _env_number("NUM_STRIKES", int, 20)
+        return _env_number("OPT_NUM_STRIKES", int, 20)  # type: ignore
 
     def allow_0dte(self) -> bool:
         """Whether same-day expiration (0DTE) options are allowed.
@@ -152,7 +152,7 @@ class IBConfig:
             bool: True if 0DTE options may be selected (default), False to skip
                 today's expiration and use the next available one.
         """
-        value = os.getenv("ALLOW_0DTE")
+        value = os.getenv("OPT_ALLOW_0DTE")
         if value is None:
             return True
         return value.strip().lower() in ("true", "1", "yes", "on")
@@ -167,18 +167,27 @@ class IBConfig:
         Returns:
             OptCriteria: Thresholds for best_opt() / rank_opts().
         """
+        spread_pct = _env_number(
+            "OPT_MAX_SPREAD_PCT", float, DEFAULT_CRITERIA.max_spread_pct
+        )
+        spread_abs = _env_number(
+            "OPT_MAX_SPREAD_ABS", float, DEFAULT_CRITERIA.max_spread_abs
+        )
+
         min_volume = _env_number("OPT_MIN_VOLUME", int, DEFAULT_CRITERIA.min_volume)
-        if min_volume < 0:
+        if min_volume < 0:  # type: ignore
             min_volume = DEFAULT_CRITERIA.min_volume
         min_delta = _env_number("OPT_MIN_DELTA", float, DEFAULT_CRITERIA.min_abs_delta)
         target_delta = _env_number(
             "OPT_TARGET_DELTA", float, DEFAULT_CRITERIA.target_delta
         )
-        if not 0 < min_delta < target_delta < 1:
+        if not 0 < min_delta < target_delta < 1:  # type: ignore
             min_delta = DEFAULT_CRITERIA.min_abs_delta
             target_delta = DEFAULT_CRITERIA.target_delta
         return replace(
             DEFAULT_CRITERIA,
+            max_spread_pct=spread_pct,
+            max_spread_abs=spread_abs,
             min_volume=min_volume,
             min_abs_delta=min_delta,
             target_delta=target_delta,
