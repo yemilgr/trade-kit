@@ -36,8 +36,42 @@ from .models import (
     LogMessage,
     LogLevel,
     LogLevelValue,
+    TradingMode,
 )
 from .opt_utils import CONTRACT_MULTIPLIER, num, rank_opts, reject_reason
+
+# API ports probed on connect (TWS, then IB Gateway) and the mode each serves.
+IB_PORTS: Dict[int, TradingMode] = {
+    7497: TradingMode.PAPER,
+    7496: TradingMode.LIVE,
+    4002: TradingMode.PAPER,
+    4001: TradingMode.LIVE,
+}
+
+
+async def port_listening(host: str, port: int, timeout: float) -> bool:
+    """Whether something accepts TCP connections on host:port."""
+    try:
+        _, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout
+        )
+    except (OSError, asyncio.TimeoutError):
+        return False
+    writer.close()
+    return True
+
+
+def account_mode(accounts: List[str]) -> Optional[TradingMode]:
+    """The mode IB account IDs belong to: paper IDs start with D (DU…, DF…).
+
+    None when there are no accounts or they disagree.
+    """
+    paper = [account.startswith("D") for account in accounts]
+    if paper and all(paper):
+        return TradingMode.PAPER
+    if paper and not any(paper):
+        return TradingMode.LIVE
+    return None
 
 
 class IBClient:
@@ -56,6 +90,13 @@ class IBClient:
         self.config = config
         self.ib = IB()
         self.connected = False
+        # Candidate API ports; connect() uses the one that is listening
+        self.ports: Dict[int, TradingMode] = dict(IB_PORTS)
+        # Seconds to wait for each port to accept a connection
+        self.probe_timeout: float = 1.0
+        # Mode of the current connection, None while disconnected
+        self.mode: Optional[TradingMode] = None
+        self._last_mode: Optional[TradingMode] = None
         # Seconds to let a market-data snapshot populate before reading it
         self.quote_wait: float = 1.0
         # Seconds to let option greeks populate before reading the chain
@@ -98,22 +139,56 @@ class IBClient:
             self.on_log(log_msg)
 
     async def connect(self) -> bool:
-        """Connect to Interactive Brokers TWS/Gateway.
+        """Connect to Interactive Brokers TWS/Gateway on whichever port listens.
+
+        Probes every candidate port in `ports` (rediscovered on each call) and
+        refuses the connection if the account IDs contradict the port's mode.
 
         Returns:
             bool: True if connection successful, False otherwise.
         """
+        # Whatever happened since the last connect (e.g. TWS closed on its own),
+        # nothing is connected until this one succeeds.
+        self.connected = False
+        self.mode = None
         try:
-            self._log(LogLevel.INFO, f"Connecting to {self.config}...")
+            port = await self._discover_port()
+            if port is None:
+                return False
+            mode = self.ports[port]
+            self._log(LogLevel.INFO, f"Connecting to {self.config} on port {port}...")
             await self.ib.connectAsync(
                 host=self.config.host,
-                port=self.config.port,
+                port=port,
                 clientId=self.config.client_id,
                 timeout=10,
             )
+
+            # The port's mode is only a convention (TWS lets you change it);
+            # the account IDs are IB's own word on paper vs live.
+            accounts = self.ib.managedAccounts()
+            if account_mode(accounts) is not mode:
+                self.ib.disconnect()
+                self._log(
+                    LogLevel.ERROR,
+                    f"Port {port} should serve a {mode.value} account but serves "
+                    f"{', '.join(accounts) or 'none'}; disconnected",
+                )
+                return False
+
             self.connected = True
-            mode = "PAPER" if self.config.is_paper_trading else "LIVE"
-            self._log(LogLevel.INFO, f"Connected to IB ({mode} mode)")
+            self.mode = mode
+            self._log(LogLevel.INFO, f"Connected to IB ({mode.value} mode)")
+            if self._last_mode and self._last_mode is not mode:
+                self._log(
+                    LogLevel.WARNING,
+                    f"Mode changed: {self._last_mode.value} -> {mode.value}",
+                )
+                # The other account's day P&L must not gate this one's Opens.
+                # Kept on a same-mode reconnect: a flat account may not stream
+                # P&L again until its next trade.
+                self.daily_pnl = 0.0
+            self._last_mode = mode
 
             self.ib.reqMarketDataType(1)  # 1 = Live (Real) Market Data
 
@@ -136,21 +211,50 @@ class IBClient:
             await self.update_positions()
 
             # Subscribe to real-time daily P&L for the account
-            accounts = self.ib.managedAccounts()
             if accounts:
                 self.ib.reqPnL(accounts[0])
 
             return True
         except Exception as e:
             self.connected = False
+            self.mode = None
             self._log(LogLevel.ERROR, f"Connection failed: {str(e)}")
             return False
 
+    async def _discover_port(self) -> Optional[int]:
+        """The first listening candidate API port, or None (logged) if there isn't one.
+
+        Paper and live ports open at once is refused rather than guessed: picking
+        the wrong one could send real orders to a live account.
+        """
+        host = self.config.host
+        is_listening = await asyncio.gather(
+            *(port_listening(host, port, self.probe_timeout) for port in self.ports)
+        )
+        listening = [port for port, ok in zip(self.ports, is_listening) if ok]
+        if not listening:
+            tried = ", ".join(str(port) for port in self.ports)
+            self._log(
+                LogLevel.ERROR,
+                f"No TWS/Gateway API port listening on {host} (tried {tried})",
+            )
+            return None
+        if len({self.ports[port] for port in listening}) > 1:
+            listed = ", ".join(f"{p} ({self.ports[p].value})" for p in listening)
+            self._log(
+                LogLevel.ERROR,
+                f"Paper and live API ports are both listening on {host}: "
+                f"{listed}. Close one and reconnect",
+            )
+            return None
+        return listening[0]
+
     async def disconnect(self):
         """Disconnect from Interactive Brokers."""
+        self.connected = False
+        self.mode = None
         if self.ib.isConnected():
             self.ib.disconnect()
-            self.connected = False
             self._log(LogLevel.INFO, "Disconnected from IB")
 
     async def update_account(self):

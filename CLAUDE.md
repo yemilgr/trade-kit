@@ -23,7 +23,6 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | Variable | Default | Description |
 | --- | --- | --- |
 | `IB_HOST` | `127.0.0.1` | TWS/Gateway host |
-| `IB_PORT` | `4002` | 7497=paper TWS, 7496=live TWS, 4002=paper Gateway, 4001=live Gateway |
 | `IB_CLIENT_ID` | `1` | IB client ID |
 | `LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR |
 | `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices at the ask (long) / bid (short) |
@@ -43,7 +42,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `TRADE_ACTION_THRESHOLD` | `0.7` | Min classifier probability for a message to count as a Signal |
 | `DESKTOP_NOTIFY` | `1` | macOS toast per Signal (`0` to disable) |
 
-Paper trading is detected by port: 4002 or 7497 → `IBConfig.is_paper_trading = True`.
+There is no port setting: `IBClient.connect()` discovers it (see Connection below). A leftover `IB_PORT` is ignored with a startup WARNING.
 
 `.env` loading (`load_env()` in `src/ib_config.py`) uses the first file found:
 
@@ -58,8 +57,8 @@ Real environment variables always override the file. The activity log shows whic
 
 `app.py` (entry point) and `app.tcss` stay at the root; all other modules live in the `src/` package. `app.py` imports them as `from src.<module> import ...`; modules inside `src/` use relative imports (`from .models import ...`).
 
-- **`src/models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `Signal`, `Direction`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`, `SignalAction`, `SignalFeedStatus`. No side effects.
-- **`src/ib_config.py`** — `IBConfig` dataclass loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()`, `number_of_strikes()` and `opt_criteria()` are instance methods. Unset or unparsable numbers read as their default (`None` for the percents).
+- **`src/models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `Signal`, `Direction`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`, `SignalAction`, `SignalFeedStatus`, `TradingMode`. No side effects.
+- **`src/ib_config.py`** — `IBConfig` dataclass (`host`, `client_id`) loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()`, `number_of_strikes()` and `opt_criteria()` are instance methods. Unset or unparsable numbers read as their default (`None` for the percents).
 - **`src/ib_client.py`** — `IBClient` wraps `ib_async.IB`. All IB API calls go through here. Set the five callback attributes (`on_log`, `on_account_update`, `on_positions_update`, `on_quote_update`, `on_order_update`) before calling `connect()`.
 - **`src/opt_utils.py`** — Pure option selection, configured by a frozen `OptCriteria` (built from `.env` by `IBConfig.opt_criteria()`). `reject_reason(op, budget, criteria)` applies the filters and names the first one failed (`quote`, `volume`, `spread`, `oi`, `delta`, `budget`): no bid/ask, volume < 500, spread > 10% *and* > $0.05, OI < 0 (off: 0DTE OI lags), \|delta\| < 0.30, ask × 100 > budget. `rank_opts()` scores the survivors (best first, ties keep chain order) and `best_opt()` returns the top one. Score = greeks 50% (0.75 · delta peaking at `target_delta` and reaching 0 at the floor, 0.25 · gamma / max gamma) + volume 15% (log scale from the volume floor to the busiest strike) + spread 15% (1 − spread% / 10%) + IV 20% (lowest IV / IV; IV ≤ 0 is treated as missing and gets the mean). `num()` sanitizes NaN/None ticker values.
 - **`src/telegram_config.py`** — `TelegramConfig.from_env()`; `missing()` returns why the Signal feed can't run (credentials, TypeSafe key, empty `TG_CHATS`) or None.
@@ -76,6 +75,10 @@ Real environment variables always override the file. The activity log shows whic
 ### Signal flow
 
 Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy). `on_mount` → `start_signal_feed()` (`@work(group="telegram")`, so it doesn't cancel the IB workers) → `TelegramFeed.start()`. Each new Watched Chat message → `handle_message()` → `Signal` → `TradingApp.on_signal()` (Signals panel, newest first, last 200) + activity log (INFO; `other` at DEBUG) + desktop toast. Signals are information only: they never place or prefill orders. Telethon reconnects on its own; `r` reconnects IB only.
+
+### Connection
+
+`IBClient.connect()` TCP-probes every port in `IB_PORTS` (`src/ib_client.py`: 7497 paper / 7496 live TWS, 4002 paper / 4001 live Gateway) in parallel on every call, so `r` rediscovers. None listening → ERROR listing the ports tried. Paper and live both listening → ERROR, no connection (never guess: the wrong pick trades real money). Otherwise it connects to the first listening port and cross-checks `managedAccounts()`: paper IDs start with `D`; a mismatch with the port's mode disconnects with an ERROR. `client.mode` (`TradingMode`, None while disconnected) drives the MODE badge and clock; a mode switch across reconnects logs a WARNING and resets `daily_pnl` (kept on a same-mode reconnect: a flat account may not stream P&L again until its next trade). Tests override `client.ports` with local listening sockets (`tests/test_connect.py`).
 
 ### Data flow
 

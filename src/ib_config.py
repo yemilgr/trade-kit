@@ -56,7 +56,6 @@ class IBConfig:
     """Interactive Brokers connection configuration."""
 
     host: str
-    port: int
     client_id: int
 
     @classmethod
@@ -72,25 +71,16 @@ class IBConfig:
         host = os.getenv("IB_HOST", "127.0.0.1")
 
         try:
-            port = int(os.getenv("IB_PORT", 4002))
-        except ValueError:
-            raise ValueError("IB_PORT must be a valid integer")
-
-        try:
             client_id = int(os.getenv("IB_CLIENT_ID", 1))
         except ValueError:
             raise ValueError("IB_CLIENT_ID must be a valid integer")
 
-        return cls(host=host, port=port, client_id=client_id)
+        return cls(host=host, client_id=client_id)
 
-    @property
-    def is_paper_trading(self) -> bool:
-        """Check if this is a paper trading configuration.
-
-        Returns:
-            bool: True if port is 4002 or 7496 (paper trading), False otherwise.
-        """
-        return self.port == 4002 or self.port == 7497
+    @classmethod
+    def port_is_set(cls) -> bool:
+        """Whether IB_PORT is still set; it's ignored since the port is discovered."""
+        return bool(os.getenv("IB_PORT"))
 
     @classmethod
     def sl_percent(cls) -> int | None:
@@ -204,7 +194,4 @@ class IBConfig:
 
     def __str__(self) -> str:
         """String representation of configuration."""
-        mode = "PAPER" if self.is_paper_trading else "LIVE"
-        return (
-            f"IBConfig({self.host}:{self.port}, client={self.client_id}, mode={mode})"
-        )
+        return f"IBConfig({self.host}, client={self.client_id})"

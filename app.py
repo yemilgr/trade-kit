@@ -32,6 +32,7 @@ from src.models import (
     Signal,
     SignalAction,
     SignalFeedStatus,
+    TradingMode,
 )
 from src.telegram_config import TelegramConfig
 from src import telegram_feed
@@ -355,13 +356,8 @@ class TradingApp(App):
                 yield Static("--", id="account_daily_pnl", classes="metric_value")
             with Container(classes="metric_box"):
                 yield Static("MODE", classes="metric_label")
-                mode = "PAPER" if self.config.is_paper_trading else "LIVE"
-                mode_class = (
-                    "mode_paper" if self.config.is_paper_trading else "mode_live"
-                )
-                yield Static(
-                    mode, id="account_mode", classes=f"metric_value {mode_class}"
-                )
+                # Unknown until connect() discovers which port is open
+                yield Static("--", id="account_mode", classes="metric_value")
             with Container(classes="metric_box"):
                 yield Static("STATUS", classes="metric_label")
                 yield Static(
@@ -427,11 +423,21 @@ class TradingApp(App):
                 f"No .env found; using defaults (expected {config_dir() / '.env'})",
             )
         self.on_log(LogMessage(timestamp=datetime.now(), level=level, message=message))
+        if IBConfig.port_is_set():
+            self.on_log(
+                LogMessage(
+                    timestamp=datetime.now(),
+                    level=LogLevel.WARNING,
+                    message="IB_PORT is no longer used (the API port is "
+                    "discovered); remove it from .env",
+                )
+            )
 
     def update_clock(self):
         now = datetime.now().strftime("%H:%M:%S")
-        mode = "PAPER" if self.config.is_paper_trading else "LIVE"
-        self.query_one("#status_right", Static).update(f"{now}  {mode} MODE")
+        mode = self.client.mode
+        status = f"{now}  {mode.value} MODE" if mode else now
+        self.query_one("#status_right", Static).update(status)
 
     @work(exclusive=True)
     async def connect_to_ib(self):
@@ -443,6 +449,12 @@ class TradingApp(App):
         await self.feed.start()
 
     def update_connection_status(self, connected: bool):
+        mode = self.client.mode
+        badge = self.query_one("#account_mode", Static)
+        badge.update(mode.value if mode else "--")
+        badge.set_class(mode is TradingMode.PAPER, "mode_paper")
+        badge.set_class(mode is TradingMode.LIVE, "mode_live")
+
         status = self.query_one("#connection_status", Static)
         if connected:
             status.update("CONNECTED")
@@ -573,6 +585,7 @@ class TradingApp(App):
     @work(exclusive=True)
     async def action_reconnect(self):
         await self.client.disconnect()
+        self.update_connection_status(False)
         self.connect_to_ib()
 
     def action_clear_logs(self):

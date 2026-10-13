@@ -34,6 +34,13 @@ class Direction(Enum):
         return "BUY" if self is Direction.LONG else "SELL"
 
 
+class TradingMode(Enum):
+    """Whether the connected TWS/Gateway trades a paper or a live account."""
+
+    PAPER = "PAPER"
+    LIVE = "LIVE"
+
+
 class LogLevel(Enum):
     """Log message severity levels."""
 

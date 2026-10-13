@@ -8,7 +8,7 @@ from src.opt_utils import DEFAULT_CRITERIA
 
 @pytest.fixture
 def config():
-    return IBConfig(host="127.0.0.1", port=4002, client_id=1)
+    return IBConfig(host="127.0.0.1", client_id=1)
 
 
 def option_thresholds(config) -> tuple:

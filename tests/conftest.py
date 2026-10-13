@@ -10,7 +10,8 @@ import itertools
 from types import SimpleNamespace
 
 import pytest
-from ib_async import OrderStatus, PortfolioItem, Stock, Ticker, Trade
+from eventkit import Event
+from ib_async import AccountValue, OrderStatus, PortfolioItem, Stock, Ticker, Trade
 
 from src.ib_client import IBClient
 from src.ib_config import IBConfig
@@ -43,6 +44,40 @@ class FakeIB:
         # Symbols IB can't qualify (qualifyContractsAsync returns None for them)
         self.unknown_symbols: set[str] = set()
         self.confirms_cancels = True
+        # Connection: the API port connected to, and the accounts it manages
+        self.connected_port: int | None = None
+        self.accounts = ["DU1"]
+        self.accountSummaryEvent = Event()
+        self.updatePortfolioEvent = Event()
+        self.positionEvent = Event()
+        self.orderStatusEvent = Event()
+        self.pnlEvent = Event()
+        self.pnlSingleEvent = Event()
+
+    # Connection
+    async def connectAsync(self, host, port, clientId, timeout):
+        self.connected_port = port
+
+    def isConnected(self):
+        return self.connected_port is not None
+
+    def disconnect(self):
+        self.connected_port = None
+
+    def managedAccounts(self):
+        return self.accounts
+
+    def reqMarketDataType(self, marketDataType):
+        pass
+
+    def accountValues(self):
+        return [
+            AccountValue(self.accounts[0], tag, "10000", "BASE", "")
+            for tag in ("NetLiquidationByCurrency", "CashBalance")
+        ]
+
+    def reqPnL(self, account):
+        pass
 
     # Market data
     def set_quote(self, symbol, bid=float("nan"), ask=float("nan"), last=float("nan")):
@@ -162,7 +197,7 @@ def logs():
 
 @pytest.fixture
 def client(ib, logs):
-    client = IBClient(IBConfig(host="127.0.0.1", port=4002, client_id=1))
+    client = IBClient(IBConfig(host="127.0.0.1", client_id=1))
     client.ib = ib
     client.connected = True
     client.quote_wait = 0

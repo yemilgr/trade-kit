@@ -42,9 +42,22 @@ Edit `.env` file with your Interactive Brokers settings:
 
 ```env
 IB_HOST=127.0.0.1
-IB_PORT=7497          # 7497 for paper trading, 7496 for live
 IB_CLIENT_ID=1
 ```
+
+There is no port setting. On connect (and on every reconnect) the app probes
+the standard API ports and uses the one that is open:
+
+| Port | App | Mode |
+| ---- | --- | ---- |
+| 7497 | TWS | Paper |
+| 7496 | TWS | Live |
+| 4002 | IB Gateway | Paper |
+| 4001 | IB Gateway | Live |
+
+If a paper port and a live port are open at the same time, the app refuses to
+connect until you close one. It also disconnects if the account IDs disagree
+with the port's mode (paper account IDs start with `D`).
 
 ### TWS/Gateway Setup
 
@@ -52,7 +65,7 @@ IB_CLIENT_ID=1
 2. Go to **File → Global Configuration → API → Settings**
 3. Enable **"Enable ActiveX and Socket Clients"**
 4. Add `127.0.0.1` to **Trusted IP Addresses**
-5. For paper trading, use port **7497**
+5. Keep the default socket port (see the table above); other ports are not discovered
 6. Uncheck **"Read-Only API"** if you want to place orders
 
 ## Usage
@@ -84,7 +97,7 @@ uv run app.py
 ## Safety Features
 
 - **Confirmation dialogs**: All orders require explicit confirmation
-- **Paper trading defaults**: Example config uses paper trading port
+- **No guessing between paper and live**: Refuses to connect when both are open, and checks the account IDs against the port's mode
 - **Read-only first**: View account/positions before trading
 - **Input validation**: Ensures valid symbols and quantities
 
@@ -110,7 +123,8 @@ trading_tui/
 **Connection fails:**
 
 - Ensure TWS/IB Gateway is running
-- Check port number (7497 for paper, 7496 for live)
+- Check TWS/Gateway listens on a default API port (7497/7496 TWS, 4002/4001 Gateway); the activity log lists the ports tried
+- Close either the paper or the live session if both are running
 - Verify API settings in TWS (socket clients enabled)
 - Check firewall settings
 
