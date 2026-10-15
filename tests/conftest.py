@@ -3,6 +3,7 @@
 Tests drive IBClient through its public methods and observe only what it
 sends to IB (orders placed / cancelled) and what it logs. FakeIB stands in
 for ib_async.IB and records every outbound call in `events`, in order.
+UI tests use the `app` fixture: a TradingApp that stays offline on mount.
 """
 
 import asyncio
@@ -13,6 +14,7 @@ import pytest
 from eventkit import Event
 from ib_async import AccountValue, OrderStatus, PortfolioItem, Stock, Ticker, Trade
 
+from app import TradingApp
 from src.ib_client import IBClient
 from src.ib_config import IBConfig
 from src.models import Account, LogLevel, Opt
@@ -188,6 +190,14 @@ def clean_trade_env(monkeypatch):
 @pytest.fixture
 def ib():
     return FakeIB()
+
+
+@pytest.fixture
+def app(monkeypatch):
+    # Keep on_mount from probing IB ports or starting Telegram
+    monkeypatch.setattr(TradingApp, "connect_to_ib", lambda self: None)
+    monkeypatch.setattr(TradingApp, "start_signal_feed", lambda self: None)
+    return TradingApp()
 
 
 @pytest.fixture

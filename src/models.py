@@ -109,9 +109,14 @@ class Position:
         return self.realized_pnl + self.unrealized_pnl
 
     def total_pnl_percentage(self) -> float:
-        """Total P&L as a percentage of the invested amount."""
-        if self.avg_cost * self.quantity != 0:
-            return (self.total_pnl / (self.avg_cost * self.quantity)) * 100
+        """Total P&L as a percentage of the invested amount.
+
+        Shorts carry a negative quantity, so the cost basis is taken as an
+        absolute value to keep the sign of the percentage that of the P&L.
+        """
+        cost_basis = abs(self.avg_cost * self.quantity)
+        if cost_basis != 0:
+            return (self.total_pnl / cost_basis) * 100
         return 0.0
 
     def __str__(self) -> str:

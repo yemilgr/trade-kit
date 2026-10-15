@@ -2,20 +2,10 @@
 
 from datetime import datetime
 
-import pytest
 from textual.containers import ScrollableContainer
 from textual.widgets import Static
 
-from app import TradingApp
 from src.models import LogLevel, LogMessage
-
-
-@pytest.fixture
-def app(monkeypatch):
-    # Keep on_mount from probing IB ports or starting Telegram
-    monkeypatch.setattr(TradingApp, "connect_to_ib", lambda self: None)
-    monkeypatch.setattr(TradingApp, "start_signal_feed", lambda self: None)
-    return TradingApp()
 
 
 def log(app, message, level=LogLevel.INFO):

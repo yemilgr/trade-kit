@@ -378,7 +378,12 @@ class TradingApp(App):
             with Vertical(id="left_col"):
                 with Container(id="positions_panel", classes="panel"):
                     yield Static("POSITIONS", classes="panel_title")
-                    table = DataTable(id="positions_table", cursor_type="row")
+                    # renderable: the selected row keeps its P&L color
+                    table = DataTable(
+                        id="positions_table",
+                        cursor_type="row",
+                        cursor_foreground_priority="renderable",
+                    )
                     table.add_columns(
                         "SYMBOL",
                         "QTY",
@@ -542,21 +547,62 @@ class TradingApp(App):
     def on_positions_update(self, positions: list[Position]):
         self._positions = positions
         table = self.query_one("#positions_table", DataTable)
+        # Rows are keyed by con_id and kept in self._positions order, which
+        # action_close_position relies on
+        rows = {str(pos.con_id): self.position_cells(pos) for pos in positions}
+        if list(rows) == [row.key.value for row in table.ordered_rows]:
+            # Same positions in the same order (a live P&L tick): updating in
+            # place leaves the cursor and the scroll alone
+            for key, cells in rows.items():
+                for column, cell in zip(table.ordered_columns, cells):
+                    table.update_cell(key, column.key, cell, update_width=True)
+        else:
+            self.rebuild_keeping_selection(table, rows)
+
+    @staticmethod
+    def position_cells(pos: Position) -> list[Text]:
+        pnl = pos.total_pnl
+        # lime as hex: DataTable cells are styled by Rich, which doesn't know
+        # CSS color names and would silently drop "lime"
+        color = "#00ff00" if pnl > 0 else "red" if pnl < 0 else ""
+        sign = "+" if pnl > 0 else ""
+        values = (
+            pos.localSymbol or pos.symbol,
+            f"{pos.quantity:,.0f}",
+            f"{pos.avg_cost:.2f}",
+            f"{pos.market_price:.2f}",
+            f"{pos.market_value:,.2f}",
+        )
+        return [
+            *(Text(value, style=color) for value in values),
+            Text(f"{sign}{pnl:,.2f}", style=f"bold {color}"),
+            Text(f"{sign}{pos.total_pnl_percentage():.2f}%", style=f"bold {color}"),
+        ]
+
+    @staticmethod
+    def rebuild_keeping_selection(table: DataTable, rows: dict[str, list[Text]]):
+        """Replace the table's rows, keeping the selected row and the scroll.
+
+        clear() sends the cursor and the scroll back to the top. The cursor
+        goes back to the selected row's key; when that row is gone, it stays
+        on the row that took its place (the table clamps it to the last row).
+        """
+        fallback_row = table.cursor_row
+        scroll_x, scroll_y = table.scroll_x, table.scroll_y
+        selected_key = None
+        if table.row_count:
+            cursor = table.cursor_coordinate
+            selected_key = table.coordinate_to_cell_key(cursor).row_key
         table.clear()
-        for pos in positions:
-            pnl = pos.total_pnl
-            pnl_pct = pos.total_pnl_percentage()
-            pnl_style = "bold lime" if pnl >= 0 else "bold red"
-            sign = "+" if pnl >= 0 else ""
-            table.add_row(
-                pos.localSymbol or pos.symbol,
-                f"{pos.quantity:,.0f}",
-                f"{pos.avg_cost:.2f}",
-                f"{pos.market_price:.2f}",
-                f"{pos.market_value:,.2f}",
-                Text(f"{sign}{pnl:,.2f}", style=pnl_style),
-                Text(f"{sign}{pnl_pct:.2f}%", style=pnl_style),
-            )
+        for key, cells in rows.items():
+            table.add_row(*cells, key=key)
+        if selected_key is not None and selected_key in table.rows:
+            table.move_cursor(row=table.get_row_index(selected_key), scroll=False)
+        else:
+            table.move_cursor(row=fallback_row, scroll=False)
+        # The table still scrolls to the cursor after the refresh, but only
+        # when the cursor would be out of view
+        table.scroll_to(scroll_x, scroll_y, animate=False)
 
     def on_order_update(self, order: Order):
         table = self.query_one("#orders_table", DataTable)
