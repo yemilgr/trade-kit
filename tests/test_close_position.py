@@ -58,3 +58,18 @@ async def test_close_is_not_sent_when_the_bracket_cancel_is_never_confirmed(
 
     assert ib.placed == []
     assert any("AAPL" in m for m in messages(logs, LogLevel.ERROR))
+
+
+async def test_close_sends_nothing_while_a_tws_placed_stop_exists(client, ib, logs):
+    # Client 1 can't cancel a stop placed by hand in TWS; for shares, closing
+    # anyway would leave it to reverse the position when triggered
+    ib.hold("AAPL", 50, con_id=265598)
+    aapl = Stock("AAPL", "SMART", "USD", conId=265598)
+    ib.resting_order(aapl, LimitOrder("SELL", 50, 120.0))
+    ib.tws_order(aapl, StopOrder("SELL", 50, 90.0))
+
+    await client.close_position(AAPL_LONG_50)
+
+    assert ib.events == []
+    [warning] = messages(logs, LogLevel.WARNING)
+    assert "AAPL" in warning and "IB_CLIENT_ID=0" in warning

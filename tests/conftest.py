@@ -41,6 +41,9 @@ class FakeIB:
         self.unsubscribed: list = []
         self.portfolio_items: list[PortfolioItem] = []
         self.open_trades: list[Trade] = []
+        # Manual TWS orders a client other than 0 can't see in openTrades()
+        self.tws_trades: list[Trade] = []
+        self._order_ids = itertools.count(9000)
         self.events: list[tuple[str, object, object]] = []
         self._con_ids = itertools.count(1000)
         # Symbols IB can't qualify (qualifyContractsAsync returns None for them)
@@ -138,12 +141,29 @@ class FakeIB:
             PortfolioItem(contract, quantity, 0.0, 0.0, 0.0, 0.0, 0.0, "DU1")
         )
 
-    def resting_order(self, contract, order):
+    def resting_order(self, contract, order, client_id=1):
+        """An open order placed through the API by client_id (trade-kit is 1)."""
+        order.clientId = client_id
+        # IB gives every API order an id
+        order.orderId = order.orderId or next(self._order_ids)
         trade = Trade(
             contract=contract, order=order, orderStatus=OrderStatus(status="Submitted")
         )
         self.open_trades.append(trade)
         return trade
+
+    def tws_order(self, contract, order, visible=False):
+        """An open order placed by hand in TWS: client 0, no order id until
+        bound. Only client 0 sees it in openTrades() (visible)."""
+        order.clientId, order.orderId = 0, 0
+        trade = Trade(
+            contract=contract, order=order, orderStatus=OrderStatus(status="Submitted")
+        )
+        (self.open_trades if visible else self.tws_trades).append(trade)
+        return trade
+
+    async def reqAllOpenOrdersAsync(self):
+        return [*self.open_trades, *self.tws_trades]
 
     def portfolio(self):
         return self.portfolio_items

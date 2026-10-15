@@ -23,7 +23,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | Variable | Default | Description |
 | --- | --- | --- |
 | `IB_HOST` | `127.0.0.1` | TWS/Gateway host |
-| `IB_CLIENT_ID` | `1` | IB client ID |
+| `IB_CLIENT_ID` | `1` | IB client ID. `0` lets trade-kit shrink/cancel SL/TP placed by hand in TWS (also check TWS → API → Settings → "Use negative numbers to bind automatic orders"; only one connection may use 0). With any other ID, `x`/`h` refuse while such orders rest on the position |
 | `LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR |
 | `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices at the ask (long) / bid (short) |
 | `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
@@ -74,7 +74,11 @@ Real environment variables always override the file. The activity log shows whic
 
 ### Close Half flow
 
-`action_close_half` → `ConfirmClosePositionScreen` (`Position.half_quantity()`: half, rounded up) → `IBClient.close_half_position()`: sends nothing (WARNING) if IB no longer holds the confirmed contract (`con_id`) and quantity, or while an Open on it is partly filled; a single share or contract delegates to `close_position()`; otherwise `_shrink_bracket_legs()` shrinks the active legs (`_active_legs()`: closing-side orders whose Open has filled) to the remaining size, grouped by Bracket (`parentId`) and newest first, cancelling a Bracket shrunk to 0 and leaving unfilled Opens and their legs alone. Modifies go out on copies with `transmit=True` (IB confirms by updating the resting trade's order). No confirmation within `cancel_timeout`, or a leg filling meanwhile → ERROR, no sale. Then a MKT order for the half; if IB cancels it, an ERROR says the rest is underprotected.
+`action_close_half` → `ConfirmClosePositionScreen` (`Position.half_quantity()`: half, rounded up) → `IBClient.close_half_position()`: sends nothing (WARNING) if IB no longer holds the confirmed contract (`con_id`) and quantity, while closing-side orders trade-kit can't manage rest on it (`_refuse_if_outside_legs()`, also used by `close_position()`), or while an Open on it is partly filled; a single share or contract delegates to `close_position()`; otherwise `_shrink_bracket_legs()` shrinks the active legs (`_active_legs()`: closing-side orders whose Open has filled) to the remaining size, grouped by Bracket (`parentId`, else `ocaGroup`) and newest first (by `permId`), cancelling a Bracket shrunk to 0 and leaving unfilled Opens and their legs alone. Modifies go out on copies with `transmit=True` (IB confirms by updating the resting trade's order). No confirmation within `cancel_timeout`, or a leg filling meanwhile → ERROR, no sale. Then a MKT order for the half; if IB cancels it, an ERROR says the rest is underprotected.
+
+### Orders placed outside trade-kit
+
+IB only lets an API client modify or cancel its own orders, plus manual TWS orders when it is client 0 and TWS binds them (negative ids). `IBClient._manageable()` is that rule: `order.clientId == config.client_id and order.orderId != 0`. Closing never touches anything else; `_refuse_if_outside_legs()` snapshots every client's orders (`reqAllOpenOrdersAsync()`) and refuses `x`/`h` with a WARNING while a closing-side one it can't manage rests on the position — selling on top of it sells more than is held (IB rejects it for options as naked; for shares the stop left behind reverses the position).
 
 ### Signal flow
 
@@ -117,7 +121,7 @@ Footer             ← key binding hints
 | `p` | Buy put option (opens modal) |
 | `l` | Open long stock (opens modal; blank quantity = sized from budget) |
 | `s` | Open short stock (opens modal; blank quantity = sized from budget) |
-| `x` / `Enter` | Close selected position (cancels its SL/TP first) |
+| `x` / `Enter` | Close selected position (cancels its SL/TP first; refuses while SL/TP placed outside trade-kit rest on it) |
 | `h` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
 | `r` | Reconnect to IB |
 | `ctrl+c` | Clear activity log |

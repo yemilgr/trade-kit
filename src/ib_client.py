@@ -671,12 +671,17 @@ class IBClient:
             if not item:
                 return None
             contract = item.contract
+            name = position.localSymbol or position.symbol
+            action = "SELL" if position.quantity > 0 else "BUY"
+            if await self._refuse_if_outside_legs(contract, action, name, "Close"):
+                return None
 
             # Cancel the position's resting Bracket legs first; a stop left
             # behind would re-open the position in reverse when triggered.
-            name = position.localSymbol or position.symbol
             bracket = [
-                t for t in self.ib.openTrades() if t.contract.conId == contract.conId
+                t
+                for t in self.ib.openTrades()
+                if t.contract.conId == contract.conId and self._manageable(t.order)
             ]
             for trade in bracket:
                 self.ib.cancelOrder(trade.order)
@@ -694,7 +699,6 @@ class IBClient:
                 return None
 
             qty = abs(int(position.quantity))
-            action = "SELL" if position.quantity > 0 else "BUY"
             side = OrderSide.SELL if position.quantity > 0 else OrderSide.BUY
 
             ib_order = MarketOrder(action, qty)
@@ -756,16 +760,23 @@ class IBClient:
                 )
                 return None
 
+            action = "SELL" if position.quantity > 0 else "BUY"
+            if await self._refuse_if_outside_legs(
+                item.contract, action, name, "Close Half"
+            ):
+                return None
+
             size = abs(int(position.quantity))
             qty = position.half_quantity()
             if qty == size:
                 # A single share or contract has no half: close it like Close.
                 return await self.close_position(position)
-            action = "SELL" if position.quantity > 0 else "BUY"
             remaining = size - qty
 
             resting = [
-                t for t in self.ib.openTrades() if t.contract.conId == item.contract.conId
+                t
+                for t in self.ib.openTrades()
+                if t.contract.conId == item.contract.conId and self._manageable(t.order)
             ]
             # A partly filled Open's legs already protect its filled part, but
             # they can't be told apart from the unfilled part's: refuse.
@@ -810,9 +821,13 @@ class IBClient:
             )
 
             def on_status(trade: Trade):
+                if not trade.isDone():
+                    return
+                # IB reports a rejection more than once (Cancelled, Inactive)
+                trade.statusEvent -= on_status
                 # The Bracket is already shrunk: the rest is underprotected.
                 status = trade.orderStatus.status
-                if trade.isDone() and status != OrderStatus.Filled:
+                if status != OrderStatus.Filled:
                     filled = int(trade.orderStatus.filled)
                     self._log(
                         LogLevel.ERROR,
@@ -836,6 +851,39 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Failed to close half: {str(e)}")
             return None
 
+    def _manageable(self, order: IBOrder) -> bool:
+        """Whether trade-kit may modify or cancel an order: one of its own,
+        with an id. As client 0, manual TWS orders bound with negative ids
+        count; unbound ones (id 0) never do."""
+        return order.clientId == self.config.client_id and order.orderId != 0
+
+    async def _refuse_if_outside_legs(
+        self, contract, action: str, name: str, closing: str
+    ) -> bool:
+        """Log a WARNING and return True when closing-side orders trade-kit
+        can't manage rest on the contract, such as an SL/TP placed by hand in
+        TWS: they can't be shrunk or cancelled, and selling on top of them
+        sells more than is held (IB rejects it for options; for shares, the
+        stop left behind reverses the position)."""
+        outside = [
+            trade
+            for trade in await self.ib.reqAllOpenOrdersAsync()
+            if trade.contract.conId == contract.conId
+            and not trade.isDone()
+            and trade.order.action == action
+            and not self._manageable(trade.order)
+        ]
+        if not outside:
+            return False
+        orders = ", ".join(f"{t.order.orderType} [{t.order.permId}]" for t in outside)
+        self._log(
+            LogLevel.WARNING,
+            f"{name} has SL/TP placed outside trade-kit ({orders}); {closing} not "
+            "sent. Cancel or resize them in TWS, or run trade-kit with "
+            "IB_CLIENT_ID=0 and TWS 'Use negative numbers to bind automatic orders'",
+        )
+        return True
+
     @staticmethod
     def _active_legs(resting: List[Trade], action: str) -> List[Trade]:
         """The resting orders on the closing side that protect what is held.
@@ -855,24 +903,28 @@ class IBClient:
     ) -> bool:
         """Shrink Bracket legs to cover at most `remaining`.
 
-        Legs are grouped by Bracket: its SL and TP are OCA, so a Bracket
-        covers its largest leg. The excess comes off the newest Bracket
-        first; a Bracket shrunk to nothing is cancelled.
+        Legs are grouped by Bracket (its Open, or for a TWS bracket bound
+        after its Open filled, its OCA group): its SL and TP are OCA, so a
+        Bracket covers its largest leg. The excess comes off the newest
+        Bracket first; a Bracket shrunk to nothing is cancelled.
 
         Returns:
             False if IB didn't confirm every change in time.
         """
-        brackets: Dict[int, List[Trade]] = {}
+        brackets: Dict[int | str, List[Trade]] = {}
         for leg in legs:
-            brackets.setdefault(leg.order.parentId or leg.order.orderId, []).append(leg)
+            order = leg.order
+            key = order.parentId or order.ocaGroup or order.orderId
+            brackets.setdefault(key, []).append(leg)
 
         def bracket_size(bracket: List[Trade]) -> int:
             return max(int(leg.order.totalQuantity) for leg in bracket)
 
         excess = sum(bracket_size(b) for b in brackets.values()) - remaining
+        # permId grows over time for every order; bound TWS ids count down
         newest_first = sorted(
             brackets.values(),
-            key=lambda b: max(leg.order.orderId for leg in b),
+            key=lambda b: max((leg.order.permId, leg.order.orderId) for leg in b),
             reverse=True,
         )
         changes: List[tuple[Trade, int]] = []

@@ -3,6 +3,7 @@
 from ib_async import LimitOrder, Stock, StopOrder
 
 from conftest import messages
+from src.ib_config import IBConfig
 from src.models import LogLevel, Position
 
 AAPL = Stock("AAPL", "SMART", "USD", conId=265598)
@@ -246,3 +247,90 @@ async def test_close_half_sends_nothing_while_an_open_is_partly_filled(
 
     assert ib.events == []
     assert any("AAPL" in m for m in messages(logs, LogLevel.WARNING))
+
+
+async def test_close_half_sends_nothing_while_tws_placed_legs_exist(client, ib, logs):
+    # The SL/TP were placed by hand in TWS: client 1 can't shrink them, and
+    # selling on top of them would sell more than is held
+    ib.hold("AAPL", 3, con_id=265598)
+    ib.tws_order(AAPL, StopOrder("SELL", 3, 90.0))
+    ib.tws_order(AAPL, LimitOrder("SELL", 3, 120.0))
+
+    await client.close_half_position(held("AAPL", 3))
+
+    assert ib.events == []
+    [warning] = messages(logs, LogLevel.WARNING)
+    assert "AAPL" in warning and "IB_CLIENT_ID=0" in warning
+
+
+async def test_close_half_as_client_0_shrinks_legs_bound_from_tws(client, ib):
+    client.config = IBConfig(host="127.0.0.1", client_id=0)
+    ib.hold("AAPL", 10, con_id=265598)
+    # Bound to client 0, manual TWS orders get negative ids; a TWS bracket's
+    # SL and TP share an OCA group
+    for leg in (
+        StopOrder("SELL", 10, 90.0, orderId=-1, permId=501, ocaGroup="tws"),
+        LimitOrder("SELL", 10, 120.0, orderId=-2, permId=502, ocaGroup="tws"),
+    ):
+        ib.resting_order(AAPL, leg, client_id=0)
+
+    await client.close_half_position(held("AAPL", 10))
+
+    assert [(o.orderId, o.totalQuantity) for o in ib.modified] == [(-1, 5), (-2, 5)]
+    [(_, close)] = ib.placed
+    assert (close.action, close.totalQuantity) == ("SELL", 5)
+
+
+async def test_close_half_as_client_0_never_copies_an_unbound_tws_order(
+    client, ib, logs
+):
+    # Without TWS's "Use negative numbers to bind automatic orders", a manual
+    # order has no id: a modify would go out as a new order
+    client.config = IBConfig(host="127.0.0.1", client_id=0)
+    ib.hold("AAPL", 10, con_id=265598)
+    ib.tws_order(AAPL, StopOrder("SELL", 10, 90.0), visible=True)
+
+    await client.close_half_position(held("AAPL", 10))
+
+    assert ib.events == []
+    assert any("AAPL" in m for m in messages(logs, LogLevel.WARNING))
+
+
+async def test_close_half_as_client_0_shrinks_the_newest_tws_bracket_first(
+    client, ib
+):
+    client.config = IBConfig(host="127.0.0.1", client_id=0)
+    ib.hold("AAPL", 10, con_id=265598)
+    # Bound ids count down, so the newer bracket has the lower ids
+    for leg in (
+        StopOrder("SELL", 4, 90.0, orderId=-1, permId=501, ocaGroup="older"),
+        LimitOrder("SELL", 4, 120.0, orderId=-2, permId=502, ocaGroup="older"),
+        StopOrder("SELL", 6, 90.0, orderId=-3, permId=601, ocaGroup="newer"),
+        LimitOrder("SELL", 6, 120.0, orderId=-4, permId=602, ocaGroup="newer"),
+    ):
+        ib.resting_order(AAPL, leg, client_id=0)
+
+    await client.close_half_position(held("AAPL", 10))
+
+    assert [(o.orderId, o.totalQuantity) for o in ib.modified] == [(-3, 1), (-4, 1)]
+
+
+async def test_close_half_rejected_by_ib_is_reported_once(client, ib, logs):
+    ib.hold("AAPL", 10, con_id=265598)
+    place = ib.placeOrder
+    sales = []
+
+    def recording_place(contract, order):
+        trade = place(contract, order)
+        sales.append(trade)
+        return trade
+
+    ib.placeOrder = recording_place
+    await client.close_half_position(held("AAPL", 10))
+
+    [sale] = sales
+    for status in ("Cancelled", "Inactive"):  # as IB reports a rejection
+        sale.orderStatus.status = status
+        sale.statusEvent.emit(sale)
+
+    assert len(messages(logs, LogLevel.ERROR)) == 1
