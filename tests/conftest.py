@@ -46,6 +46,7 @@ class FakeIB:
         # Symbols IB can't qualify (qualifyContractsAsync returns None for them)
         self.unknown_symbols: set[str] = set()
         self.confirms_cancels = True
+        self.confirms_modifies = True
         # Connection: the API port connected to, and the accounts it manages
         self.connected_port: int | None = None
         self.accounts = ["DU1"]
@@ -151,6 +152,23 @@ class FakeIB:
         return self.open_trades
 
     def placeOrder(self, contract, order):
+        resting = next(
+            (
+                trade
+                for trade in self.open_trades
+                if order.orderId and trade.order.orderId == order.orderId
+            ),
+            None,
+        )
+        if resting:
+            self.events.append(("modify", contract, order))
+            # IB confirms a modify asynchronously with an openOrder, which
+            # updates the resting trade's order.
+            if self.confirms_modifies:
+                asyncio.get_running_loop().call_soon(
+                    setattr, resting.order, "totalQuantity", order.totalQuantity
+                )
+            return resting
         self.events.append(("place", contract, order))
         return Trade(
             contract=contract, order=order, orderStatus=OrderStatus(status="Submitted")
@@ -178,6 +196,10 @@ class FakeIB:
     @property
     def cancelled(self):
         return [order for kind, _, order in self.events if kind == "cancel"]
+
+    @property
+    def modified(self):
+        return [order for kind, _, order in self.events if kind == "modify"]
 
 
 @pytest.fixture(autouse=True)

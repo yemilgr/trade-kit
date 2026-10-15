@@ -72,6 +72,10 @@ Real environment variables always override the file. The activity log shows whic
 
 `action_open_long/short` → `ConfirmStockOrderScreen` (symbol, optional quantity) → `IBClient.open_equity_position()`: refuses when the daily loss limit is reached or an opposite-direction position exists in the symbol; entry price is ask (long) / bid (short), falling back to last; blank quantity = `floor(budget() / entry)`; then `_place_bracket()` (shared with options) places the open + SL/TP legs, transmitting only the last leg.
 
+### Close Half flow
+
+`action_close_half` → `ConfirmClosePositionScreen` (`Position.half_quantity()`: half, rounded up) → `IBClient.close_half_position()`: sends nothing (WARNING) if IB no longer holds the confirmed contract (`con_id`) and quantity, or while an Open on it is partly filled; a single share or contract delegates to `close_position()`; otherwise `_shrink_bracket_legs()` shrinks the active legs (`_active_legs()`: closing-side orders whose Open has filled) to the remaining size, grouped by Bracket (`parentId`) and newest first, cancelling a Bracket shrunk to 0 and leaving unfilled Opens and their legs alone. Modifies go out on copies with `transmit=True` (IB confirms by updating the resting trade's order). No confirmation within `cancel_timeout`, or a leg filling meanwhile → ERROR, no sale. Then a MKT order for the half; if IB cancels it, an ERROR says the rest is underprotected.
+
 ### Signal flow
 
 Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy). `on_mount` → `start_signal_feed()` (`@work(group="telegram")`, so it doesn't cancel the IB workers) → `TelegramFeed.start()`. Each new Watched Chat message → `handle_message()` → `Signal` → `TradingApp.on_signal()` (Signals panel, newest first, last 200) + activity log (INFO; `other` at DEBUG) + desktop toast. Signals are information only: they never place or prefill orders. Telethon reconnects on its own; `r` reconnects IB only.
@@ -97,7 +101,7 @@ statusbar          ← title + clock/mode
 account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | MODE | STATUS
 main_container
   left_col
-    positions_panel  ← DataTable (row cursor; x/Enter closes selected position)
+    positions_panel  ← DataTable (row cursor; x/Enter closes, h closes half; rows green/red by P&L)
     orders_panel     ← DataTable (append-only order activity log)
   right_col
     log_panel        ← activity log, newest first (last 200); title pinned, lines scroll
@@ -111,11 +115,12 @@ Footer             ← key binding hints
 | ----- | -------- |
 | `c` | Buy call option (opens modal) |
 | `p` | Buy put option (opens modal) |
-| `b` | Open long stock (opens modal; blank quantity = sized from budget) |
+| `l` | Open long stock (opens modal; blank quantity = sized from budget) |
 | `s` | Open short stock (opens modal; blank quantity = sized from budget) |
 | `x` / `Enter` | Close selected position (cancels its SL/TP first) |
+| `h` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
 | `r` | Reconnect to IB |
-| `l` | Clear activity log |
+| `ctrl+c` | Clear activity log |
 | `q` | Quit |
 
 ## Agent skills

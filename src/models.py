@@ -119,6 +119,11 @@ class Position:
             return (self.total_pnl / cost_basis) * 100
         return 0.0
 
+    def half_quantity(self) -> int:
+        """What a Close Half sells: half the position, rounded up, so a
+        single share or contract closes fully."""
+        return (abs(int(self.quantity)) + 1) // 2
+
     def __str__(self) -> str:
         """Formatted string representation."""
         return (

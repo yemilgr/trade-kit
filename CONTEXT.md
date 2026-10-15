@@ -22,6 +22,10 @@ _Avoid_: Buy, entry order
 An action that flattens an existing position, whatever its direction, cancelling its Bracket first. Never adds risk.
 _Avoid_: Sell, exit
 
+**Close Half**:
+An action that closes half of an existing position, rounded up, after shrinking its Brackets to the size that remains (newest Bracket first). A single share or contract has no half, so it closes fully, exactly like a Close. Never adds risk.
+_Avoid_: Partial close (_partial_ is a Signal Action), scale out
+
 ### Sizing and risk
 
 **Budget**:

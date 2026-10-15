@@ -258,30 +258,42 @@ class ConfirmClosePositionScreen(ModalScreen[bool]):
         Binding("enter", "confirm_close", "Confirm", priority=True),
     ]
 
-    def __init__(self, position: "Position"):
+    def __init__(
+        self,
+        position: "Position",
+        quantity: int | None = None,
+        heading: str = "CLOSE POSITION",
+    ):
         super().__init__()
         self.position = position
+        self.quantity = quantity  # None closes all of it
+        self.heading = heading
 
     def compose(self) -> ComposeResult:
         pos = self.position
         symbol = pos.localSymbol or pos.symbol
         qty = abs(pos.quantity)
+        close_qty = qty if self.quantity is None else self.quantity
         direction = "LONG" if pos.quantity > 0 else "SHORT"
         action = "SELL" if pos.quantity > 0 else "BUY"
         pnl = pos.total_pnl
         sign = "+" if pnl >= 0 else ""
 
         with Container(id="close_pos_dialog"):
-            yield Static("-- CLOSE POSITION --", id="close_pos_title")
+            yield Static(f"-- {self.heading} --", id="close_pos_title")
             yield Rule()
             yield Label(f"SYMBOL:   {symbol}", classes="dialog_info")
             yield Label(f"POSITION: {direction} {qty:,.0f}", classes="dialog_info")
-            yield Label(f"ACTION:   {action} {qty:,.0f} @ MKT", classes="dialog_info")
+            yield Label(
+                f"ACTION:   {action} {close_qty:,.0f} @ MKT", classes="dialog_info"
+            )
             yield Label(f"P&L:      {sign}{pnl:,.2f}", classes="dialog_info")
             yield Rule()
             with Horizontal(id="close_pos_buttons"):
                 yield Button(
-                    f"{action} {qty:,.0f}", variant="error", id="close_pos_confirm"
+                    f"{action} {close_qty:,.0f}",
+                    variant="error",
+                    id="close_pos_confirm",
                 )
                 yield Button("CANCEL", id="close_pos_cancel")
 
@@ -311,6 +323,7 @@ class TradingApp(App):
         ("l", "open_long", "Long Stock"),
         ("s", "open_short", "Short Stock"),
         ("x", "close_position", "Close Pos"),
+        ("h", "close_half", "Close Half"),
         Binding("enter", "close_position", "Close Pos", show=False),
         ("ctrl+c", "clear_logs", "Clear Log"),
     ]
@@ -691,20 +704,35 @@ class TradingApp(App):
         if confirmed and symbol:
             await self.client.open_equity_position(symbol, direction, quantity)
 
-    @work(exclusive=True)
-    async def action_close_position(self):
+    def selected_position(self) -> Position | None:
         table = self.query_one("#positions_table", DataTable)
         if not self._positions or table.row_count == 0:
-            return
+            return None
 
         row_idx = table.cursor_row
         if row_idx < 0 or row_idx >= len(self._positions):
-            return
+            return None
+        return self._positions[row_idx]
 
-        position = self._positions[row_idx]
+    @work(exclusive=True)
+    async def action_close_position(self):
+        position = self.selected_position()
+        if not position:
+            return
         confirmed = await self.push_screen_wait(ConfirmClosePositionScreen(position))
         if confirmed:
             await self.client.close_position(position)
+
+    @work(exclusive=True)
+    async def action_close_half(self):
+        position = self.selected_position()
+        if not position:
+            return
+        screen = ConfirmClosePositionScreen(
+            position, position.half_quantity(), heading="CLOSE HALF"
+        )
+        if await self.push_screen_wait(screen):
+            await self.client.close_half_position(position)
 
     async def action_quit(self):
         await self.feed.stop()

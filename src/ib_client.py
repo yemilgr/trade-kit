@@ -1,6 +1,7 @@
 """Interactive Brokers client wrapper using ib_async."""
 
 import asyncio
+import copy
 from collections import Counter
 from datetime import datetime
 from typing import Callable, Optional, List, Dict
@@ -20,6 +21,7 @@ from ib_async import (
     Option,
     OptionChain,
     Order as IBOrder,
+    OrderStatus,
 )
 
 from ib_async.util import UNSET_DOUBLE
@@ -665,46 +667,10 @@ class IBClient:
             return None
 
         try:
-            portfolio = self.ib.portfolio()
-
-            # Options have a unique localSymbol; for stocks localSymbol may equal
-            # symbol or be empty, so fall back to a symbol match.
-            item = next(
-                (
-                    i
-                    for i in portfolio
-                    if position.localSymbol
-                    and i.contract.localSymbol == position.localSymbol
-                ),
-                None,
-            ) or next(
-                (i for i in portfolio if i.contract.symbol == position.symbol),
-                None,
-            )
-
+            item = await self._portfolio_item(position)
             if not item:
-                self._log(
-                    LogLevel.ERROR,
-                    f"Position {position.localSymbol or position.symbol} not found in portfolio",
-                )
                 return None
-
             contract = item.contract
-            self._log(
-                LogLevel.DEBUG,
-                f"Close contract: secType={contract.secType} exchange={contract.exchange!r} conId={contract.conId}",
-            )
-
-            # Re-qualify so the contract has consistent exchange/conId fields that
-            # IB's order validator accepts (raw portfolio contracts often have a
-            # specific primary exchange instead of "SMART", causing ValidationError).
-            qualified = await self.ib.qualifyContractsAsync(contract)
-            if not qualified:
-                self._log(
-                    LogLevel.ERROR,
-                    f"Could not qualify contract for {position.localSymbol or position.symbol}",
-                )
-                return None
 
             # Cancel the position's resting Bracket legs first; a stop left
             # behind would re-open the position in reverse when triggered.
@@ -754,6 +720,246 @@ class IBClient:
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to close position: {str(e)}")
             return None
+
+    async def close_half_position(self, position: Position) -> Optional[Order]:
+        """Close Half: close half the position (rounded up) at market.
+
+        Args:
+            position: The Position to halve.
+
+        Returns:
+            Order object if submitted successfully, None otherwise.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return None
+
+        try:
+            item = await self._portfolio_item(position)
+            if not item:
+                return None
+            name = position.localSymbol or position.symbol
+            # The trader confirmed half of what the table showed. A stop or
+            # target may have filled since, and once a contract is gone the
+            # lookup falls back to another one with the same symbol: never
+            # send another quantity, or on another contract.
+            if item.contract.conId != position.con_id:
+                change = "is no longer held"
+            elif item.position != position.quantity:
+                change = f"is now {item.position:,.0f}, not {position.quantity:,.0f}"
+            else:
+                change = None
+            if change:
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} {change}; Close Half not sent, press h again",
+                )
+                return None
+
+            size = abs(int(position.quantity))
+            qty = position.half_quantity()
+            if qty == size:
+                # A single share or contract has no half: close it like Close.
+                return await self.close_position(position)
+            action = "SELL" if position.quantity > 0 else "BUY"
+            remaining = size - qty
+
+            resting = [
+                t for t in self.ib.openTrades() if t.contract.conId == item.contract.conId
+            ]
+            # A partly filled Open's legs already protect its filled part, but
+            # they can't be told apart from the unfilled part's: refuse.
+            if any(
+                t.order.action != action and t.orderStatus.filled > 0 for t in resting
+            ):
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} has a partly filled Open; Close Half not sent, "
+                    "press h again once it fills or is cancelled",
+                )
+                return None
+            legs = self._active_legs(resting, action)
+            filled_before = [leg.orderStatus.filled for leg in legs]
+            # Shrink the Bracket to what remains before selling: a stop left
+            # at the full size would reverse the position when triggered.
+            confirmed = await self._shrink_bracket_legs(legs, remaining, name)
+            if any(
+                leg.orderStatus.filled > before
+                for leg, before in zip(legs, filled_before)
+            ):
+                # A leg filled instead of shrinking (a cancel or modify racing
+                # its trigger): the half was taken from a bigger position.
+                self._log(
+                    LogLevel.ERROR,
+                    f"An SL/TP on {name} filled while shrinking its Bracket; "
+                    "Close Half not sent, check the position and its SL/TP",
+                )
+                return None
+            if not confirmed:
+                self._log(
+                    LogLevel.ERROR,
+                    f"IB did not confirm shrinking the SL/TP on {name}; Close Half "
+                    "not sent, its SL/TP may now cover less than the position",
+                )
+                return None
+
+            trade = self.ib.placeOrder(item.contract, MarketOrder(action, qty))
+            self._log(
+                LogLevel.INFO,
+                f"Close Half: {action} {qty} {name} @ MKT (ID: {trade.order.orderId})",
+            )
+
+            def on_status(trade: Trade):
+                # The Bracket is already shrunk: the rest is underprotected.
+                status = trade.orderStatus.status
+                if trade.isDone() and status != OrderStatus.Filled:
+                    filled = int(trade.orderStatus.filled)
+                    self._log(
+                        LogLevel.ERROR,
+                        f"Close Half {action} {qty} {name} {status} after filling "
+                        f"{filled}: still holding {size - filled}, SL/TP cover at "
+                        f"most {remaining}",
+                    )
+
+            trade.statusEvent += on_status
+            return Order(
+                symbol=position.symbol,
+                side=OrderSide.SELL if position.quantity > 0 else OrderSide.BUY,
+                quantity=qty,
+                order_type="MKT",
+                order_id=trade.order.orderId,
+                status=trade.orderStatus.status,
+                submit_time=datetime.now(),
+            )
+
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to close half: {str(e)}")
+            return None
+
+    @staticmethod
+    def _active_legs(resting: List[Trade], action: str) -> List[Trade]:
+        """The resting orders on the closing side that protect what is held.
+
+        A leg whose parent still rests belongs to an Open that hasn't filled,
+        and only covers that Open.
+        """
+        resting_ids = {trade.order.orderId for trade in resting}
+        return [
+            trade
+            for trade in resting
+            if trade.order.action == action and trade.order.parentId not in resting_ids
+        ]
+
+    async def _shrink_bracket_legs(
+        self, legs: List[Trade], remaining: int, name: str
+    ) -> bool:
+        """Shrink Bracket legs to cover at most `remaining`.
+
+        Legs are grouped by Bracket: its SL and TP are OCA, so a Bracket
+        covers its largest leg. The excess comes off the newest Bracket
+        first; a Bracket shrunk to nothing is cancelled.
+
+        Returns:
+            False if IB didn't confirm every change in time.
+        """
+        brackets: Dict[int, List[Trade]] = {}
+        for leg in legs:
+            brackets.setdefault(leg.order.parentId or leg.order.orderId, []).append(leg)
+
+        def bracket_size(bracket: List[Trade]) -> int:
+            return max(int(leg.order.totalQuantity) for leg in bracket)
+
+        excess = sum(bracket_size(b) for b in brackets.values()) - remaining
+        newest_first = sorted(
+            brackets.values(),
+            key=lambda b: max(leg.order.orderId for leg in b),
+            reverse=True,
+        )
+        changes: List[tuple[Trade, int]] = []
+        cancels: List[Trade] = []
+        for bracket in newest_first:
+            if excess <= 0:
+                break
+            cut = min(excess, bracket_size(bracket))
+            size = bracket_size(bracket) - cut
+            excess -= cut
+            for leg in bracket:
+                if leg.order.totalQuantity <= size:
+                    continue
+                if size == 0:
+                    self.ib.cancelOrder(leg.order)
+                    cancels.append(leg)
+                    self._log(
+                        LogLevel.INFO,
+                        f"Cancelling {leg.order.orderType} [{leg.order.orderId}] "
+                        f"on {name}",
+                    )
+                    continue
+                # IB confirms a modify by updating the resting trade's order,
+                # so the change goes out on a copy.
+                smaller = copy.copy(leg.order)
+                smaller.totalQuantity = size
+                smaller.transmit = True  # SL legs were placed untransmitted
+                self.ib.placeOrder(leg.contract, smaller)
+                changes.append((leg, size))
+                self._log(
+                    LogLevel.INFO,
+                    f"Shrinking {smaller.orderType} [{smaller.orderId}] on {name} "
+                    f"to {size}",
+                )
+        return await self._wait_until(
+            lambda: all(leg.isDone() for leg in cancels)
+            and all(leg.order.totalQuantity == size for leg, size in changes),
+            self.cancel_timeout,
+        )
+
+    async def _portfolio_item(self, position: Position) -> Optional[PortfolioItem]:
+        """The position's portfolio item, its contract qualified for orders.
+
+        Logs an ERROR and returns None when the position isn't held or its
+        contract can't be qualified.
+        """
+        portfolio = self.ib.portfolio()
+
+        # Options have a unique localSymbol; for stocks localSymbol may equal
+        # symbol or be empty, so fall back to a symbol match.
+        item = next(
+            (
+                i
+                for i in portfolio
+                if position.localSymbol
+                and i.contract.localSymbol == position.localSymbol
+            ),
+            None,
+        ) or next(
+            (i for i in portfolio if i.contract.symbol == position.symbol),
+            None,
+        )
+
+        if not item:
+            self._log(
+                LogLevel.ERROR,
+                f"Position {position.localSymbol or position.symbol} not found in portfolio",
+            )
+            return None
+
+        contract = item.contract
+        self._log(
+            LogLevel.DEBUG,
+            f"Close contract: secType={contract.secType} exchange={contract.exchange!r} conId={contract.conId}",
+        )
+
+        # Re-qualify so the contract has consistent exchange/conId fields that
+        # IB's order validator accepts (raw portfolio contracts often have a
+        # specific primary exchange instead of "SMART", causing ValidationError).
+        qualified = await self.ib.qualifyContractsAsync(contract)
+        if not qualified:
+            self._log(
+                LogLevel.ERROR,
+                f"Could not qualify contract for {position.localSymbol or position.symbol}",
+            )
+            return None
+        return item
 
     ### OPTIONS UTILS ###
 
@@ -951,14 +1157,21 @@ class IBClient:
     ### PRIVATE HELPERS ###
 
     @staticmethod
-    async def _wait_until_done(trades: List[Trade], timeout: float) -> bool:
-        """Wait until every trade is done (filled/cancelled); False on timeout."""
+    async def _wait_until(condition: Callable[[], bool], timeout: float) -> bool:
+        """Wait until condition() holds; False on timeout."""
         deadline = asyncio.get_running_loop().time() + timeout
-        while not all(trade.isDone() for trade in trades):
+        while not condition():
             if asyncio.get_running_loop().time() >= deadline:
                 return False
             await asyncio.sleep(0.05)
         return True
+
+    @staticmethod
+    async def _wait_until_done(trades: List[Trade], timeout: float) -> bool:
+        """Wait until every trade is done (filled/cancelled); False on timeout."""
+        return await IBClient._wait_until(
+            lambda: all(trade.isDone() for trade in trades), timeout
+        )
 
     def _place_bracket(
         self,
