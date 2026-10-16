@@ -23,3 +23,5 @@ In this ticket `IBClient` still leaves `closed_quantity` at 0. Ticket 02 derives
 - [ ] `uv run pytest` passes.
 
 ## Comments
+
+- 2026-10-16 (implementer, branch `realized-pnl-column-01`): All positions-table and model tests pass, but `uv run pytest` still shows 9 failures that were already on the base (`b7349a6`) and have nothing to do with this ticket. They are `test_ib_config` ×4, `test_opt_utils` ×2 and `test_option_orders` ×1, where `OptCriteria.min_abs_delta` defaults to 0.25 but the tests expect 0.30, plus `test_activity_log::test_clear_scrolls_back_to_top` and `test_telegram_feed::test_trade_message_becomes_signal_shown_and_notified`. I didn't touch them: which default is right is not this ticket's call. I also changed `test_selected_row_keeps_its_pnl_color` to check the first six cells, because REAL(%) now ends the row with an uncolored `--`.
