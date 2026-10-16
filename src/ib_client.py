@@ -330,8 +330,11 @@ class IBClient:
 
             self.positions.clear()
             positions_list = []
+            filled = self._filled_today()
 
             for item in portfolio_items:
+                # Only fills on the closing side reduce the position
+                closing_side = "SLD" if item.position > 0 else "BOT"
                 position = Position(
                     symbol=item.contract.symbol,
                     localSymbol=item.contract.localSymbol,
@@ -342,6 +345,7 @@ class IBClient:
                     market_value=item.marketValue,
                     unrealized_pnl=item.unrealizedPNL,
                     realized_pnl=item.realizedPNL,
+                    closed_quantity=filled[item.contract.conId, closing_side],
                 )
                 self.positions[position.con_id] = position
                 positions_list.append(position)
@@ -351,6 +355,23 @@ class IBClient:
 
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to update positions: {str(e)}")
+
+    def _filled_today(self) -> Counter:
+        """Shares or contracts filled today, by (con_id, side).
+
+        ib.fills() holds the day's executions (fetched on connect, so a
+        reconnect keeps them) plus each live fill since. Only the local
+        calendar date counts, so a session left running overnight resets
+        with IB's daily Realized P&L.
+        """
+        today = datetime.now().date()
+        filled: Counter = Counter()
+        for fill in self.ib.fills():
+            if fill.time.astimezone().date() != today:
+                continue
+            execution = fill.execution
+            filled[fill.contract.conId, execution.side] += execution.shares
+        return filled
 
     async def subscribe_market_data(self, symbol: str):
         """Subscribe to real-time market data for a symbol.

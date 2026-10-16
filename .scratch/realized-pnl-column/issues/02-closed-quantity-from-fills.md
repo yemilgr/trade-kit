@@ -18,3 +18,5 @@ Spec: [../spec.md](../spec.md). Vocabulary: `CONTEXT.md` → P&L.
 - [ ] `uv run pytest` passes.
 
 ## Comments
+
+- 2026-10-16 (implementer, branch `realized-pnl-column-02`): Two small additions beyond the ticket. The fill helper also takes an optional `client_id`, so a test can show a close placed by hand in TWS (client 0) counts (story 9). I moved `Ports` and the `ports` fixture from `tests/test_connect.py` to `tests/conftest.py`, so the story 16 tests can connect and emit IB's `updatePortfolioEvent` / `pnlSingleEvent` instead of calling private handlers. Story 20 (reconnect keeps today's closes) has no test of its own: it rests on ib_async fetching the day's executions on connect, which `FakeIB` can only assume. `uv run pytest` still shows the same 9 failures that were on the base, listed in ticket 01.
