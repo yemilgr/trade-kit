@@ -1,6 +1,6 @@
 # 02 — Derive the closed quantity from today's fills
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 
 Spec: [../spec.md](../spec.md). Vocabulary: `CONTEXT.md` → P&L.
