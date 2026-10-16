@@ -400,11 +400,10 @@ class TradingApp(App):
                     table.add_columns(
                         "SYMBOL",
                         "QTY",
-                        "AVG COST",
-                        "MKT PRICE",
-                        "MKT VALUE",
-                        "P&L",
-                        "P&L %",
+                        "PRICE",
+                        "COST",
+                        "VALUE",
+                        "P&L(%)",
                     )
                     yield table
 
@@ -582,14 +581,16 @@ class TradingApp(App):
         values = (
             pos.localSymbol or pos.symbol,
             f"{pos.quantity:,.0f}",
-            f"{pos.avg_cost:.2f}",
             f"{pos.market_price:.2f}",
+            f"{pos.avg_cost:.2f}",
             f"{pos.market_value:,.2f}",
         )
         return [
             *(Text(value, style=color) for value in values),
-            Text(f"{sign}{pnl:,.2f}", style=f"bold {color}"),
-            Text(f"{sign}{pos.total_pnl_percentage():.2f}%", style=f"bold {color}"),
+            Text(
+                f"{sign}{pnl:,.2f} [{sign}{pos.total_pnl_percentage():.2f}%]",
+                style=f"bold {color}",
+            ),
         ]
 
     @staticmethod
