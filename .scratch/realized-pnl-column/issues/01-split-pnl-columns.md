@@ -1,6 +1,6 @@
 # 01 — Split the P&L column into UNREAL(%) and REAL(%)
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 Spec: [../spec.md](../spec.md). Vocabulary: `CONTEXT.md` → P&L.
