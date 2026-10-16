@@ -1,6 +1,6 @@
 # 03 — Code review fixes: the closed part's cost from fills, plus cleanups
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01, 02
 
 Spec: [../spec.md](../spec.md). It was updated after the review: read the Implementation Decisions from "Position model" through "No new subscriptions, and no stale ticks", and the seam 2 cases under Testing Decisions. Vocabulary: `CONTEXT.md` → P&L.
