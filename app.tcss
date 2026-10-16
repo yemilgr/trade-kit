@@ -102,6 +102,10 @@ Screen {
     background: #000000;
 }
 
+#positions_table > .datatable--cursor {
+    /* background: #E5F1FF */
+}
+
 /* ---- Orders ---- */
 #orders_panel {
     height: 1fr;

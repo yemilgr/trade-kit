@@ -324,6 +324,8 @@ class TradingApp(App):
         ("s", "open_short", "Short Stock"),
         ("x", "close_position", "Close Pos"),
         ("h", "close_half", "Close Half"),
+        ("space", "close_half", "Close Half"),
+        # ("d", "close_all", "Close All"),
         Binding("enter", "close_position", "Close Pos", show=False),
         ("ctrl+c", "clear_logs", "Clear Log"),
     ]
@@ -576,7 +578,7 @@ class TradingApp(App):
     def pnl_color(pnl: float) -> str:
         # lime as hex: DataTable cells are styled by Rich, which doesn't know
         # CSS color names and would silently drop "lime"
-        return "#00ff00" if pnl > 0 else "red" if pnl < 0 else ""
+        return "green" if pnl > 0 else "red" if pnl < 0 else ""
 
     @staticmethod
     def pnl_cell(pnl: float, percentage: float | None) -> Text:
@@ -585,7 +587,7 @@ class TradingApp(App):
         sign = "+" if pnl > 0 else ""
         text = f"{sign}{pnl:,.2f}"
         if percentage is not None:
-            text += f" [{sign}{percentage:.2f}%]"
+            text += f" [{sign}{percentage:,.0f}%]"
         return Text(text, style=f"bold {TradingApp.pnl_color(pnl)}")
 
     @staticmethod
@@ -606,7 +608,7 @@ class TradingApp(App):
                 pos.realized_pnl, pos.realized_pnl_percentage()
             )
         return [
-            *(Text(value, style=color) for value in values),
+            *(Text(value) for value in values),
             TradingApp.pnl_cell(pos.unrealized_pnl, pos.unrealized_pnl_percentage()),
             realized,
         ]
