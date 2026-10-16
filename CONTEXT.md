@@ -26,6 +26,19 @@ _Avoid_: Sell, exit
 An action that closes half of an existing position, rounded up, after shrinking its Brackets to the size that remains (newest Bracket first). A single share or contract has no half, so it closes fully, exactly like a Close. Never adds risk.
 _Avoid_: Partial close (_partial_ is a Signal Action), scale out
 
+### P&L
+
+**Unrealized P&L**:
+The profit or loss on the part of a position still held, valued at the current market price. As a percentage, it is measured against what that held part cost.
+_Avoid_: Open P&L (_Open_ is an action that adds risk)
+
+**Realized P&L**:
+The profit or loss locked in today by closing part of a position (for example with a Close Half), net of commissions. It starts from zero each trading day, so it never carries results from earlier days. As a percentage, it is measured against what the part closed today cost.
+_Avoid_: Closed P&L, booked P&L
+
+**Total P&L**:
+A position's Realized P&L plus its Unrealized P&L.
+
 ### Sizing and risk
 
 **Budget**:

@@ -1,46 +1,10 @@
 """Connecting IBClient to whichever TWS/Gateway API port is listening."""
 
-import asyncio
-
 import pytest
 from ib_async import PnL
 
 from conftest import messages
 from src.models import LogLevel, TradingMode
-
-
-class Ports:
-    """Local listening sockets standing in for TWS/Gateway API ports."""
-
-    def __init__(self):
-        self.servers: dict[int, asyncio.Server] = {}
-
-    async def listen(self, port: int = 0) -> int:
-        server = await asyncio.start_server(
-            lambda reader, writer: writer.close(), "127.0.0.1", port
-        )
-        port = server.sockets[0].getsockname()[1]
-        self.servers[port] = server
-        return port
-
-    async def stop(self, port: int):
-        server = self.servers.pop(port)
-        server.close()
-        await server.wait_closed()
-
-    async def free(self) -> int:
-        """A port nothing listens on."""
-        port = await self.listen()
-        await self.stop(port)
-        return port
-
-
-@pytest.fixture
-async def ports():
-    ports = Ports()
-    yield ports
-    for port in list(ports.servers):
-        await ports.stop(port)
 
 
 @pytest.fixture

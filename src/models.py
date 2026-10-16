@@ -102,22 +102,48 @@ class Position:
     market_value: float = 0.0
     unrealized_pnl: float = 0.0
     realized_pnl: float = 0.0
+    # Today's closing fills on this position, unsigned: what they traded for
+    # (price x shares x multiplier) and the commissions paid on them. 0 when
+    # nothing was closed today or the fills are unknown
+    closed_value: float = 0.0
+    closed_commission: float = 0.0
 
     @property
     def total_pnl(self) -> float:
         """Total profit/loss (realized + unrealized)."""
         return self.realized_pnl + self.unrealized_pnl
 
-    def total_pnl_percentage(self) -> float:
-        """Total P&L as a percentage of the invested amount.
+    def unrealized_pnl_percentage(self) -> float:
+        """Unrealized P&L as a percentage of what the held part cost.
 
         Shorts carry a negative quantity, so the cost basis is taken as an
         absolute value to keep the sign of the percentage that of the P&L.
         """
         cost_basis = abs(self.avg_cost * self.quantity)
         if cost_basis != 0:
-            return (self.total_pnl / cost_basis) * 100
+            return (self.unrealized_pnl / cost_basis) * 100
         return 0.0
+
+    def realized_pnl_percentage(self) -> float | None:
+        """Realized P&L as a percentage of what the part closed today cost,
+        or None when that cost is unknown (no closing fills) or comes out
+        <= 0.
+
+        The cost is worked back from the closing fills and IB's Realized
+        P&L, not from avg_cost: IB resets avg_cost when a position is closed
+        in full and reopened the same day, while the day's Realized P&L
+        carries over. A Long realizes value - commission - cost, a Short
+        cost - value - commission.
+        """
+        if self.closed_value == 0:
+            return None
+        direction = 1 if self.quantity > 0 else -1
+        cost_basis = self.closed_value - direction * (
+            self.closed_commission + self.realized_pnl
+        )
+        if cost_basis <= 0:
+            return None
+        return (self.realized_pnl / cost_basis) * 100
 
     def half_quantity(self) -> int:
         """What a Close Half sells: half the position, rounded up, so a

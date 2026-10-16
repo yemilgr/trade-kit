@@ -1,30 +1,21 @@
-"""Position: P&L percentage signed like the P&L, and the Close Half quantity."""
+"""Position: the Close Half quantity.
+
+The P&L percentages are tested through the positions table
+(tests/test_positions_table.py).
+"""
 
 from src.models import Position
 
 
-def position(quantity, avg_cost, pnl):
+def position(quantity):
     return Position(
         symbol="AAPL",
         localSymbol="AAPL",
         quantity=quantity,
-        avg_cost=avg_cost,
-        unrealized_pnl=pnl,
+        avg_cost=100.0,
     )
 
 
-def test_winning_long_shows_positive_percentage():
-    assert position(10, 100.0, 50.0).total_pnl_percentage() == 5.0
-
-
-def test_winning_short_shows_positive_percentage():
-    assert position(-10, 100.0, 50.0).total_pnl_percentage() == 5.0
-
-
-def test_losing_short_shows_negative_percentage():
-    assert position(-10, 100.0, -50.0).total_pnl_percentage() == -5.0
-
-
 def test_half_quantity_rounds_up_so_a_single_unit_closes_fully():
-    halves = {q: position(q, 100.0, 0.0).half_quantity() for q in (4, 5, 1, -5)}
+    halves = {q: position(q).half_quantity() for q in (4, 5, 1, -5)}
     assert halves == {4: 2, 5: 3, 1: 1, -5: 3}

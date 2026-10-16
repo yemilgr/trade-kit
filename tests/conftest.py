@@ -8,11 +8,23 @@ UI tests use the `app` fixture: a TradingApp that stays offline on mount.
 
 import asyncio
 import itertools
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 from eventkit import Event
-from ib_async import AccountValue, OrderStatus, PortfolioItem, Stock, Ticker, Trade
+from ib_async import (
+    AccountValue,
+    CommissionReport,
+    Execution,
+    Fill,
+    Option,
+    OrderStatus,
+    PortfolioItem,
+    Stock,
+    Ticker,
+    Trade,
+)
 
 from app import TradingApp
 from src.ib_client import IBClient
@@ -40,6 +52,9 @@ class FakeIB:
         self.subscribed: list = []
         self.unsubscribed: list = []
         self.portfolio_items: list[PortfolioItem] = []
+        # Executions this session, as ib.fills() returns them
+        self.session_fills: list[Fill] = []
+        self._exec_ids = itertools.count(1)
         self.open_trades: list[Trade] = []
         # Manual TWS orders a client other than 0 can't see in openTrades()
         self.tws_trades: list[Trade] = []
@@ -135,11 +150,58 @@ class FakeIB:
         return qualified
 
     # Portfolio / orders
-    def hold(self, symbol, quantity, con_id):
+    def hold(self, symbol, quantity, con_id, avg_cost=0.0, realized_pnl=0.0):
         contract = Stock(symbol, "NASDAQ", "USD", conId=con_id, localSymbol=symbol)
         self.portfolio_items.append(
-            PortfolioItem(contract, quantity, 0.0, 0.0, 0.0, 0.0, 0.0, "DU1")
+            PortfolioItem(
+                contract, quantity, 0.0, 0.0, avg_cost, 0.0, realized_pnl, "DU1"
+            )
         )
+
+    def fill(
+        self,
+        con_id,
+        side,
+        shares,
+        price,
+        time=None,
+        client_id=1,
+        commission=0.0,
+        multiplier="",
+    ):
+        """An execution on con_id this session ("BOT" / "SLD") at a price
+        per share, now unless time is given. ib_async timestamps fills in
+        UTC; its commission reads 0.0 until IB reports one. An option's
+        contract carries its multiplier ("100"), a stock's is blank."""
+        execution = Execution(
+            execId=f"{next(self._exec_ids)}",
+            time=time or datetime.now(timezone.utc),
+            side=side,
+            shares=shares,
+            price=price,
+            clientId=client_id,
+        )
+        if multiplier:
+            contract = Option(conId=con_id, multiplier=multiplier)
+        else:
+            contract = Stock(conId=con_id)
+        self.session_fills.append(
+            Fill(
+                contract,
+                execution,
+                CommissionReport(commission=commission),
+                execution.time,
+            )
+        )
+
+    def fills(self):
+        return self.session_fills
+
+    def reqPnLSingle(self, account, modelCode, conId):
+        pass
+
+    def cancelPnLSingle(self, account, modelCode, conId):
+        pass
 
     def resting_order(self, contract, order, client_id=1):
         """An open order placed through the API by client_id (trade-kit is 1)."""
@@ -220,6 +282,40 @@ class FakeIB:
     @property
     def modified(self):
         return [order for kind, _, order in self.events if kind == "modify"]
+
+
+class Ports:
+    """Local listening sockets standing in for TWS/Gateway API ports."""
+
+    def __init__(self):
+        self.servers: dict[int, asyncio.Server] = {}
+
+    async def listen(self, port: int = 0) -> int:
+        server = await asyncio.start_server(
+            lambda reader, writer: writer.close(), "127.0.0.1", port
+        )
+        port = server.sockets[0].getsockname()[1]
+        self.servers[port] = server
+        return port
+
+    async def stop(self, port: int):
+        server = self.servers.pop(port)
+        server.close()
+        await server.wait_closed()
+
+    async def free(self) -> int:
+        """A port nothing listens on."""
+        port = await self.listen()
+        await self.stop(port)
+        return port
+
+
+@pytest.fixture
+async def ports():
+    ports = Ports()
+    yield ports
+    for port in list(ports.servers):
+        await ports.stop(port)
 
 
 @pytest.fixture(autouse=True)
