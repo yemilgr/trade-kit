@@ -403,7 +403,8 @@ class TradingApp(App):
                         "PRICE",
                         "COST",
                         "VALUE",
-                        "P&L(%)",
+                        "UNREAL(%)",
+                        "REAL(%)",
                     )
                     yield table
 
@@ -572,12 +573,25 @@ class TradingApp(App):
             self.rebuild_keeping_selection(table, rows)
 
     @staticmethod
-    def position_cells(pos: Position) -> list[Text]:
-        pnl = pos.total_pnl
+    def pnl_color(pnl: float) -> str:
         # lime as hex: DataTable cells are styled by Rich, which doesn't know
         # CSS color names and would silently drop "lime"
-        color = "#00ff00" if pnl > 0 else "red" if pnl < 0 else ""
+        return "#00ff00" if pnl > 0 else "red" if pnl < 0 else ""
+
+    @staticmethod
+    def pnl_cell(pnl: float, percentage: float | None) -> Text:
+        """`+150.00 [+30.00%]`, bold and colored by the sign of its own
+        amount; the amount alone when there is no percentage."""
         sign = "+" if pnl > 0 else ""
+        text = f"{sign}{pnl:,.2f}"
+        if percentage is not None:
+            text += f" [{sign}{percentage:.2f}%]"
+        return Text(text, style=f"bold {TradingApp.pnl_color(pnl)}")
+
+    @staticmethod
+    def position_cells(pos: Position) -> list[Text]:
+        # The descriptive cells tell whether the trade as a whole is winning
+        color = TradingApp.pnl_color(pos.total_pnl)
         values = (
             pos.localSymbol or pos.symbol,
             f"{pos.quantity:,.0f}",
@@ -585,12 +599,16 @@ class TradingApp(App):
             f"{pos.avg_cost:.2f}",
             f"{pos.market_value:,.2f}",
         )
+        if pos.realized_pnl == 0:
+            realized = Text("--")
+        else:
+            realized = TradingApp.pnl_cell(
+                pos.realized_pnl, pos.realized_pnl_percentage()
+            )
         return [
             *(Text(value, style=color) for value in values),
-            Text(
-                f"{sign}{pnl:,.2f} [{sign}{pos.total_pnl_percentage():.2f}%]",
-                style=f"bold {color}",
-            ),
+            TradingApp.pnl_cell(pos.unrealized_pnl, pos.unrealized_pnl_percentage()),
+            realized,
         ]
 
     @staticmethod

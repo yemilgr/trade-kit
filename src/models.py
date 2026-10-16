@@ -102,22 +102,37 @@ class Position:
     market_value: float = 0.0
     unrealized_pnl: float = 0.0
     realized_pnl: float = 0.0
+    # Shares or contracts of this position closed today, unsigned; 0 when
+    # there are none or the number is unknown
+    closed_quantity: float = 0
 
     @property
     def total_pnl(self) -> float:
         """Total profit/loss (realized + unrealized)."""
         return self.realized_pnl + self.unrealized_pnl
 
-    def total_pnl_percentage(self) -> float:
-        """Total P&L as a percentage of the invested amount.
+    def unrealized_pnl_percentage(self) -> float:
+        """Unrealized P&L as a percentage of what the held part cost.
 
         Shorts carry a negative quantity, so the cost basis is taken as an
         absolute value to keep the sign of the percentage that of the P&L.
         """
         cost_basis = abs(self.avg_cost * self.quantity)
         if cost_basis != 0:
-            return (self.total_pnl / cost_basis) * 100
+            return (self.unrealized_pnl / cost_basis) * 100
         return 0.0
+
+    def realized_pnl_percentage(self) -> float | None:
+        """Realized P&L as a percentage of what the part closed today cost,
+        or None when the closed quantity is 0 (none, or unknown).
+
+        IB leaves avg_cost alone when a position is reduced, so it still
+        prices the closed part.
+        """
+        cost_basis = abs(self.avg_cost) * self.closed_quantity
+        if cost_basis != 0:
+            return (self.realized_pnl / cost_basis) * 100
+        return None
 
     def half_quantity(self) -> int:
         """What a Close Half sells: half the position, rounded up, so a
