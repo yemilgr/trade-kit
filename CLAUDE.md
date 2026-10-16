@@ -115,6 +115,8 @@ main_container
 Footer             ← key binding hints
 ```
 
+`m` maximizes the positions panel: `TradingApp.positions_maximized` sets the `positions_maximized` class on the Screen, and `app.tcss` hides `orders_panel` and `right_col` under it. Textual's own `Screen.maximize()` isn't used: it puts a nested widget like `positions_panel` above the status and account bars instead of below them. The Footer reads Maximize or Restore: two `m` bindings, and `check_action()` hides the one that doesn't apply, which also passes the key on to the other.
+
 ### Keyboard shortcuts
 
 | Key | Action |
@@ -125,6 +127,7 @@ Footer             ← key binding hints
 | `s` | Open short stock (opens modal; blank quantity = sized from budget) |
 | `x` / `Enter` | Close selected position (cancels its SL/TP first; refuses while SL/TP placed outside trade-kit rest on it) |
 | `h` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
+| `m` | Maximize the positions table (orders, log and signals hide; status and account bars stay); `m` again or `Escape` restores |
 | `r` | Reconnect to IB |
 | `ctrl+c` | Clear activity log |
 | `q` | Quit |

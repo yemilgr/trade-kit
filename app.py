@@ -16,6 +16,7 @@ from textual.widgets import (
     Rule,
 )
 from textual.binding import Binding
+from textual.reactive import reactive
 from textual.screen import ModalScreen
 from textual import work
 
@@ -326,9 +327,16 @@ class TradingApp(App):
         ("h", "close_half", "Close Half"),
         ("space", "close_half", "Close Half"),
         # ("d", "close_all", "Close All"),
+        # One m, two labels: check_action() hides the one that doesn't apply
+        ("m", "maximize_positions", "Maximize"),
+        ("m", "restore_positions", "Restore"),
+        Binding("escape", "restore_positions", "Restore", show=False),
         Binding("enter", "close_position", "Close Pos", show=False),
         ("ctrl+c", "clear_logs", "Clear Log"),
     ]
+    # m: the status and account bars stay, MODE and LOSS LIMIT matter while
+    # trading from the maximized table
+    positions_maximized = reactive(False, init=False, bindings=True)
 
     def __init__(self):
         super().__init__()
@@ -754,6 +762,26 @@ class TradingApp(App):
         )
         if await self.push_screen_wait(screen):
             await self.client.close_half_position(position)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        # A hidden action also passes its key on to the next binding for it
+        if action == "maximize_positions":
+            return not self.positions_maximized
+        if action == "restore_positions":
+            return self.positions_maximized
+        return True
+
+    def action_maximize_positions(self):
+        self.positions_maximized = True
+
+    def action_restore_positions(self):
+        self.positions_maximized = False
+
+    def watch_positions_maximized(self, maximized: bool):
+        self.screen.set_class(maximized, "positions_maximized")
+        if maximized:
+            # Tab may have left focus on the orders table, which is now hidden
+            self.query_one("#positions_table", DataTable).focus()
 
     async def action_quit(self):
         await self.feed.stop()

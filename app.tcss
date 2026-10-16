@@ -74,6 +74,16 @@ Screen {
     height: 100%;
 }
 
+/* Maximized (m): positions take the room of orders, log and signals */
+Screen.positions_maximized #orders_panel,
+Screen.positions_maximized #right_col {
+    display: none;
+}
+
+Screen.positions_maximized #left_col {
+    width: 100%;
+}
+
 /* ---- Panels ---- */
 .panel {
     border: solid #222222;
