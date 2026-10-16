@@ -29,3 +29,5 @@ Out of scope (decided in the review):
 - [ ] `uv run pytest` shows only the 9 failures already on `main` (listed in ticket 01's Comments).
 
 ## Comments
+
+- 2026-10-16 (implementer, branch `realized-pnl-column-03`): Small departures from the letter of the ticket. `tests/test_closed_quantity.py` is now `tests/test_closing_fills.py`, because the field it was named after is gone. Its `test_live_pnl_between_portfolio_updates_keeps_the_closed_quantity` was replaced by the early-tick test, which covers the same behavior. In `test_break_even_row_is_uncolored_and_unsigned`, the shadowing variables were dropped rather than renamed, and the test calls the `unreal()` / `real()` helpers instead. Additions: a seam 2 test that a reported commission is taken out of the closed cost, and seam 1 cases for the amount-only fallback on a Short with no fills and on fills that come out at a cost ≤ 0. The NaN / `UNSET_DOUBLE` filter moved out of `_on_pnl_single` into a module-level `is_set()` in `src/ib_client.py`, so the commission check shares it. `uv run pytest`: the same 9 failures as on `main`.

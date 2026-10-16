@@ -18,6 +18,7 @@ from ib_async import (
     CommissionReport,
     Execution,
     Fill,
+    Option,
     OrderStatus,
     PortfolioItem,
     Stock,
@@ -157,19 +158,40 @@ class FakeIB:
             )
         )
 
-    def fill(self, con_id, side, shares, time=None, client_id=1):
-        """An execution on con_id this session ("BOT" / "SLD"), now unless
-        time is given. ib_async timestamps fills in UTC."""
+    def fill(
+        self,
+        con_id,
+        side,
+        shares,
+        price,
+        time=None,
+        client_id=1,
+        commission=0.0,
+        multiplier="",
+    ):
+        """An execution on con_id this session ("BOT" / "SLD") at a price
+        per share, now unless time is given. ib_async timestamps fills in
+        UTC; its commission reads 0.0 until IB reports one. An option's
+        contract carries its multiplier ("100"), a stock's is blank."""
         execution = Execution(
             execId=f"{next(self._exec_ids)}",
             time=time or datetime.now(timezone.utc),
             side=side,
             shares=shares,
+            price=price,
             clientId=client_id,
         )
-        contract = Stock(conId=con_id)
+        if multiplier:
+            contract = Option(conId=con_id, multiplier=multiplier)
+        else:
+            contract = Stock(conId=con_id)
         self.session_fills.append(
-            Fill(contract, execution, CommissionReport(), execution.time)
+            Fill(
+                contract,
+                execution,
+                CommissionReport(commission=commission),
+                execution.time,
+            )
         )
 
     def fills(self):

@@ -13,7 +13,15 @@ SIZE = (200, 50)
 
 
 def position(
-    symbol, con_id, pnl, *, quantity=10, avg_cost=100.0, realized=0.0, closed=0
+    symbol,
+    con_id,
+    pnl,
+    *,
+    quantity=10,
+    avg_cost=100.0,
+    realized=0.0,
+    closed_value=0.0,
+    closed_commission=0.0,
 ):
     return Position(
         symbol=symbol,
@@ -23,7 +31,8 @@ def position(
         con_id=con_id,
         unrealized_pnl=pnl,
         realized_pnl=realized,
-        closed_quantity=closed,
+        closed_value=closed_value,
+        closed_commission=closed_commission,
     )
 
 
@@ -71,7 +80,7 @@ async def test_pnl_is_split_into_unrealized_and_realized_columns(app):
 
 
 async def test_unrealized_column_leaves_out_what_a_close_half_realized(app):
-    # 10 bought @ 100, Close Half @ 130: 5 sold (+150 realized), 5 kept
+    # Open Long 10 @ 100, Close Half @ 130: 5 closed (+150 realized), 5 kept
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
             [position("AAPL", 1, 150.0, quantity=5, realized=150.0)]
@@ -80,44 +89,58 @@ async def test_unrealized_column_leaves_out_what_a_close_half_realized(app):
         assert unreal(app, 0) == "+150.00 [+30.00%]"
 
 
-async def test_realized_column_measures_the_close_half_against_what_was_sold(app):
-    # 10 bought @ 100, Close Half @ 130: 5 sold (+150 realized), 5 kept
+async def test_realized_column_measures_the_close_half_against_what_the_closed_part_cost(
+    app,
+):
+    # Open Long 10 @ 100, Close Half @ 130.20 with a $1 commission: the 5
+    # closed cost 500 and brought in 651 (+150 realized), 5 kept
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
-            [position("AAPL", 1, 150.0, quantity=5, realized=150.0, closed=5)]
+            [
+                position(
+                    "AAPL", 1, 150.0, quantity=5, realized=150.0,
+                    closed_value=651.0, closed_commission=1.0,
+                )
+            ]
         )
         await pilot.pause()
         assert real(app, 0) == "+150.00 [+30.00%]"
 
 
+# 5 of 10 @ 100 closed: what the closed part cost is 500 in every case
 @pytest.mark.parametrize(
-    "quantity, realized, shown",
+    "quantity, realized, closed_value, shown",
     [
-        (5, -50.0, "-50.00 [-10.00%]"),  # Long sold at a loss
-        (-5, 150.0, "+150.00 [+30.00%]"),  # Short bought back at a gain
-        (-5, -50.0, "-50.00 [-10.00%]"),  # Short bought back at a loss
+        (5, -50.0, 450.0, "-50.00 [-10.00%]"),  # Long closed @ 90
+        (-5, 150.0, 350.0, "+150.00 [+30.00%]"),  # Short closed @ 70
+        (-5, -50.0, 550.0, "-50.00 [-10.00%]"),  # Short closed @ 110
     ],
 )
 async def test_realized_percentage_is_signed_like_the_pnl(
-    app, quantity, realized, shown
+    app, quantity, realized, closed_value, shown
 ):
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
-            [position("AAPL", 1, 0.0, quantity=quantity, realized=realized, closed=5)]
+            [
+                position(
+                    "AAPL", 1, 0.0, quantity=quantity, realized=realized,
+                    closed_value=closed_value,
+                )
+            ]
         )
         await pilot.pause()
         assert real(app, 0) == shown
 
 
 async def test_option_pnl_percentages_are_measured_per_contract(app):
-    # 4 contracts bought @ 2.50 (avg_cost 250 per contract), 2 sold @ 3.00
-    # (+100 realized), 2 kept @ 3.00
+    # Open Long 4 contracts @ 2.50 (avg_cost 250 per contract), 2 closed
+    # @ 3.00 (600 for 2 x 100 shares, +100 realized), 2 kept @ 3.00
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
             [
                 position(
                     "AAPL", 1, 100.0, quantity=2, avg_cost=250.0,
-                    realized=100.0, closed=2,
+                    realized=100.0, closed_value=600.0,
                 )
             ]
         )
@@ -128,13 +151,28 @@ async def test_option_pnl_percentages_are_measured_per_contract(app):
         )
 
 
+@pytest.mark.parametrize(
+    "quantity, realized, closed_value",
+    [
+        (10, -20.0, 0.0),  # no closing fills
+        (-10, 20.0, 0.0),  # no closing fills on a Short
+        (10, 150.0, 100.0),  # fills that can't account for the Realized P&L
+    ],
+)
 async def test_realized_column_shows_only_the_amount_when_the_closed_part_is_unknown(
-    app,
+    app, quantity, realized, closed_value
 ):
     async with app.run_test(size=SIZE) as pilot:
-        app.on_positions_update([position("AAPL", 1, 0.0, realized=-20.0, closed=0)])
+        app.on_positions_update(
+            [
+                position(
+                    "AAPL", 1, 0.0, quantity=quantity, realized=realized,
+                    closed_value=closed_value,
+                )
+            ]
+        )
         await pilot.pause()
-        assert real(app, 0) == "-20.00"
+        assert real(app, 0) == f"{realized:+,.2f}"
 
 
 async def test_realized_column_shows_dashes_when_nothing_was_realized_today(app):
@@ -160,13 +198,16 @@ async def test_unrealized_percentage_is_signed_like_the_pnl(app, quantity, pnl, 
 
 
 async def test_each_pnl_cell_is_colored_by_its_own_sign(app):
-    # The half sold at a gain, the half kept now losing: Total P&L is +100.
-    # Row 1, as the cursor row draws every cell bold
+    # The half closed at a gain, the half kept now losing: Total P&L is
+    # +100. Row 1, as the cursor row draws every cell bold
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
             [
                 position("MSFT", 1, 50.0),
-                position("AAPL", 2, -50.0, quantity=5, realized=150.0, closed=5),
+                position(
+                    "AAPL", 2, -50.0, quantity=5, realized=150.0,
+                    closed_value=650.0,
+                ),
             ]
         )
         await pilot.pause()
@@ -177,7 +218,12 @@ async def test_each_pnl_cell_is_colored_by_its_own_sign(app):
 async def test_a_pnl_cell_at_zero_is_uncolored_while_the_row_follows_total_pnl(app):
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
-            [position("AAPL", 1, 0.0, quantity=5, realized=-20.0, closed=5)]
+            [
+                position(
+                    "AAPL", 1, 0.0, quantity=5, realized=-20.0,
+                    closed_value=480.0,
+                )
+            ]
         )
         await pilot.pause()
         row = colors(app, 0)
@@ -191,7 +237,9 @@ async def test_selected_row_keeps_its_pnl_color(app):
         app.on_positions_update([position("AAPL", 1, -50.0)])
         await pilot.pause()
         assert table(app).cursor_row == 0
-        assert colors(app, 0)[:6] == [RED] * 6
+        row = colors(app, 0)
+        assert row[:6] == [RED] * 6
+        assert real(app, 0) == "--" and row[6] not in (GREEN, RED)
 
 
 async def test_winning_row_is_green_and_losing_row_is_red(app):
@@ -200,8 +248,11 @@ async def test_winning_row_is_green_and_losing_row_is_red(app):
             [position("AAPL", 1, 50.0), position("MSFT", 2, -50.0)]
         )
         await pilot.pause()
-        assert colors(app, 0)[:6] == [GREEN] * 6
-        assert colors(app, 1)[:6] == [RED] * 6
+        winning, losing = colors(app, 0), colors(app, 1)
+        assert winning[:6] == [GREEN] * 6
+        assert losing[:6] == [RED] * 6
+        assert [real(app, 0), real(app, 1)] == ["--", "--"]
+        assert not {winning[6], losing[6]} & {GREEN, RED}
 
 
 async def test_break_even_row_is_uncolored_and_unsigned(app):
@@ -209,8 +260,7 @@ async def test_break_even_row_is_uncolored_and_unsigned(app):
         app.on_positions_update([position("AAPL", 1, 0.0)])
         await pilot.pause()
         assert not {GREEN, RED} & set(colors(app, 0))
-        unreal, real = table(app).get_row_at(0)[-2:]
-        assert (str(unreal), str(real)) == ("0.00 [0.00%]", "--")
+        assert (unreal(app, 0), real(app, 0)) == ("0.00 [0.00%]", "--")
 
 
 async def test_row_turns_red_when_its_position_starts_losing(app):
@@ -219,8 +269,10 @@ async def test_row_turns_red_when_its_position_starts_losing(app):
         await pilot.pause()
         app.on_positions_update([position("AAPL", 1, -50.0)])
         await pilot.pause()
-        assert colors(app, 0)[:6] == [RED] * 6
-        assert str(table(app).get_row_at(0)[-2]) == "-50.00 [-5.00%]"
+        row = colors(app, 0)
+        assert row[:6] == [RED] * 6
+        assert (unreal(app, 0), real(app, 0)) == ("-50.00 [-5.00%]", "--")
+        assert row[6] not in (GREEN, RED)
 
 async def test_selection_survives_a_positions_update(app):
     async with app.run_test(size=SIZE) as pilot:

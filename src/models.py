@@ -102,9 +102,11 @@ class Position:
     market_value: float = 0.0
     unrealized_pnl: float = 0.0
     realized_pnl: float = 0.0
-    # Shares or contracts of this position closed today, unsigned; 0 when
-    # there are none or the number is unknown
-    closed_quantity: float = 0
+    # Today's closing fills on this position, unsigned: what they traded for
+    # (price x shares x multiplier) and the commissions paid on them. 0 when
+    # nothing was closed today or the fills are unknown
+    closed_value: float = 0.0
+    closed_commission: float = 0.0
 
     @property
     def total_pnl(self) -> float:
@@ -124,15 +126,24 @@ class Position:
 
     def realized_pnl_percentage(self) -> float | None:
         """Realized P&L as a percentage of what the part closed today cost,
-        or None when the closed quantity is 0 (none, or unknown).
+        or None when that cost is unknown (no closing fills) or comes out
+        <= 0.
 
-        IB leaves avg_cost alone when a position is reduced, so it still
-        prices the closed part.
+        The cost is worked back from the closing fills and IB's Realized
+        P&L, not from avg_cost: IB resets avg_cost when a position is closed
+        in full and reopened the same day, while the day's Realized P&L
+        carries over. A Long realizes value - commission - cost, a Short
+        cost - value - commission.
         """
-        cost_basis = abs(self.avg_cost) * self.closed_quantity
-        if cost_basis != 0:
-            return (self.realized_pnl / cost_basis) * 100
-        return None
+        if self.closed_value == 0:
+            return None
+        direction = 1 if self.quantity > 0 else -1
+        cost_basis = self.closed_value - direction * (
+            self.closed_commission + self.realized_pnl
+        )
+        if cost_basis <= 0:
+            return None
+        return (self.realized_pnl / cost_basis) * 100
 
     def half_quantity(self) -> int:
         """What a Close Half sells: half the position, rounded up, so a

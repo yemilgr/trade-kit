@@ -76,6 +76,15 @@ def account_mode(accounts: List[str]) -> Optional[TradingMode]:
     return None
 
 
+def is_set(value: float) -> bool:
+    """Whether IB populated a numeric field.
+
+    IB marks fields it hasn't populated either as NaN or as the UNSET_DOUBLE
+    sentinel (sys.float_info.max) rather than omitting them.
+    """
+    return value == value and value != UNSET_DOUBLE
+
+
 class IBClient:
     """Wrapper for Interactive Brokers API using ib_async.
 
@@ -333,8 +342,9 @@ class IBClient:
             filled = self._filled_today()
 
             for item in portfolio_items:
-                # Only fills on the closing side reduce the position
-                closing_side = "SLD" if item.position > 0 else "BOT"
+                closed_value, closed_commission = self._closing_fills(
+                    filled, item.contract.conId, item.position
+                )
                 position = Position(
                     symbol=item.contract.symbol,
                     localSymbol=item.contract.localSymbol,
@@ -345,7 +355,8 @@ class IBClient:
                     market_value=item.marketValue,
                     unrealized_pnl=item.unrealizedPNL,
                     realized_pnl=item.realizedPNL,
-                    closed_quantity=filled[item.contract.conId, closing_side],
+                    closed_value=closed_value,
+                    closed_commission=closed_commission,
                 )
                 self.positions[position.con_id] = position
                 positions_list.append(position)
@@ -356,8 +367,9 @@ class IBClient:
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to update positions: {str(e)}")
 
-    def _filled_today(self) -> Counter:
-        """Shares or contracts filled today, by (con_id, side).
+    def _filled_today(self) -> dict[tuple[int, str], tuple[float, float]]:
+        """What today's fills traded for (price x shares x multiplier) and
+        the commissions paid on them, by (con_id, side).
 
         ib.fills() holds the day's executions (fetched on connect, so a
         reconnect keeps them) plus each live fill since. Only the local
@@ -365,13 +377,33 @@ class IBClient:
         with IB's daily Realized P&L.
         """
         today = datetime.now().date()
-        filled: Counter = Counter()
+        filled: dict[tuple[int, str], tuple[float, float]] = {}
         for fill in self.ib.fills():
             if fill.time.astimezone().date() != today:
                 continue
             execution = fill.execution
-            filled[fill.contract.conId, execution.side] += execution.shares
+            # An option's price is per share; a stock's multiplier is blank
+            multiplier = float(fill.contract.multiplier or 1)
+            # A commission IB hasn't reported yet counts as 0
+            reported = fill.commissionReport.commission
+            key = (fill.contract.conId, execution.side)
+            value, commission = filled.get(key, (0.0, 0.0))
+            filled[key] = (
+                value + execution.price * execution.shares * multiplier,
+                commission + (reported if is_set(reported) else 0.0),
+            )
         return filled
+
+    @staticmethod
+    def _closing_fills(
+        filled: dict[tuple[int, str], tuple[float, float]],
+        con_id: int,
+        quantity: float,
+    ) -> tuple[float, float]:
+        """Value and commission of today's fills on a position's closing
+        side (SLD for a Long, BOT for a Short): only those reduce it."""
+        closing_side = "SLD" if quantity > 0 else "BOT"
+        return filled.get((con_id, closing_side), (0.0, 0.0))
 
     async def subscribe_market_data(self, symbol: str):
         """Subscribe to real-time market data for a symbol.
@@ -1378,20 +1410,20 @@ class IBClient:
         if not position:
             return
 
-        # IB marks fields it hasn't populated for this tick either as NaN or
-        # as the UNSET_DOUBLE sentinel (sys.float_info.max) rather than
-        # omitting them, so both must be filtered out or a field like
-        # realizedPnL (which doesn't change every tick) intermittently
-        # overwrites the real P&L with ~1.8e308.
-        def _is_set(value: float) -> bool:
-            return value == value and value != UNSET_DOUBLE
-
-        if _is_set(pnl.unrealizedPnL):
+        # Fields IB hasn't populated for this tick must be filtered out, or
+        # a field like realizedPnL (which doesn't change every tick)
+        # intermittently overwrites the real P&L with ~1.8e308.
+        if is_set(pnl.unrealizedPnL):
             position.unrealized_pnl = pnl.unrealizedPnL
-        if _is_set(pnl.realizedPnL):
+        if is_set(pnl.realizedPnL):
             position.realized_pnl = pnl.realizedPnL
-        if _is_set(pnl.value):
+        if is_set(pnl.value):
             position.market_value = pnl.value
+        # The tick may come before the portfolio update that follows a fill,
+        # so the closed part is recounted to match the new Realized P&L
+        position.closed_value, position.closed_commission = self._closing_fills(
+            self._filled_today(), position.con_id, position.quantity
+        )
 
         if self.on_positions_update:
             self.on_positions_update(list(self.positions.values()))
