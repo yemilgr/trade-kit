@@ -299,8 +299,8 @@ class IBClient:
             return
 
         try:
-            # Request account summary
-            account_values = self.ib.accountValues()
+            # Request account summary; an empty value counts as not sent
+            account_values = [av for av in self.ib.accountValues() if av.value]
             account_dict: Dict[str, str] = {av.tag: av.value for av in account_values}
             # Each is None if IB didn't send it: shown as unknown, never as 0
             account_id = account_dict.get("AccountCode")
