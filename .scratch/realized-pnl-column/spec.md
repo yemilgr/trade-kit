@@ -69,7 +69,7 @@ Positions closed in full still leave the table, as they do today. Their result a
 - **Table columns.** `SYMBOL, QTY, PRICE, COST, VALUE, UNREAL(%), REAL(%)`. Both P&L cells use `{sign}{amount:,.2f} [{sign}{pct:.2f}%]`, signed `+` only above zero. The REAL(%) cell shows `--` when Realized P&L is 0, and the amount alone when Realized P&L is non-zero but the closed part's cost is unknown.
 - **Colors.** The five descriptive cells keep the current rule: green above 0, red below 0, uncolored at 0, based on Total P&L. Each P&L cell is bold and colored by the sign of its own amount. `--` is uncolored. Colors stay hex/Rich names, as today, because Rich drops CSS-only names like `lime`.
 - **Live update path.** The in-place update (same keys, same order → `update_cell` per column) and `rebuild_keeping_selection` work for any number of columns, so they stay as they are.
-- **Docs.** `CONTEXT.md` now defines Unrealized P&L, Realized P&L and Total P&L. The `CLAUDE.md` TUI layout line for `positions_panel` and the `src/models.py` description should mention the two P&L columns.
+- **Docs.** `GLOSSARY.md` now defines Unrealized P&L, Realized P&L and Total P&L. The `CLAUDE.md` TUI layout line for `positions_panel` and the `src/models.py` description should mention the two P&L columns.
 
 ## Testing Decisions
 

@@ -3,7 +3,7 @@
 Status: resolved
 Blocked by: 01
 
-Spec: [../spec.md](../spec.md). Vocabulary: `CONTEXT.md` → P&L.
+Spec: [../spec.md](../spec.md). Vocabulary: `GLOSSARY.md` → P&L.
 
 ## What to build
 
