@@ -86,7 +86,7 @@ Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy
 
 ### Connection
 
-`IBClient.connect()` TCP-probes every port in `IB_PORTS` (`src/ib_client.py`: 7497 paper / 7496 live TWS, 4002 paper / 4001 live Gateway) in parallel on every call, so `r` rediscovers. None listening → ERROR listing the ports tried. Paper and live both listening → ERROR, no connection (never guess: the wrong pick trades real money). Otherwise it connects to the first listening port and cross-checks `managedAccounts()`: paper IDs start with `D`; a mismatch with the port's mode disconnects with an ERROR. `client.mode` (`TradingMode`, None while disconnected) drives the MODE badge and clock; a mode switch across reconnects logs a WARNING and resets `daily_pnl` (kept on a same-mode reconnect: a flat account may not stream P&L again until its next trade). Tests override `client.ports` with local listening sockets (`Ports` in `tests/conftest.py`).
+`IBClient.connect()` TCP-probes every port in `IB_PORTS` (`src/ib_client.py`: 7497 paper / 7496 live TWS, 4002 paper / 4001 live Gateway) in parallel on every call, so `r` rediscovers. None listening → ERROR listing the ports tried. Paper and live both listening → ERROR, no connection (never guess: the wrong pick trades real money). Otherwise it connects to the first listening port and cross-checks `managedAccounts()`: paper IDs start with `D`; a mismatch with the port's mode disconnects with an ERROR. `client.mode` (`TradingMode`, None while disconnected) drives the MODE badge and clock; a mode switch across reconnects logs a WARNING and resets `daily_pnl` (kept on a same-mode reconnect: a flat account may not stream P&L again until its next trade). TWS and Gateway label net liquidation and cash differently (`NetLiquidationByCurrency` / `CashBalance`, which Gateway prefixes with `$LEDGER-`), so `update_account()` reads both labels, TWS's first, in the `BASE` currency (`NET_LIQUIDATION_TAGS` / `CASH_BALANCE_TAGS`). Tests override `client.ports` with local listening sockets (`Ports` in `tests/conftest.py`).
 
 ### Data flow
 
@@ -102,7 +102,7 @@ Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy
 
 ```
 statusbar          ← title + clock/mode
-account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | MODE | STATUS
+account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | LOSS LIMIT | DAILY P&L | MODE | STATUS
 main_container
   left_col
     positions_panel  ← DataTable (row cursor; x/Enter closes, h closes half; rows green/red by Total P&L;
