@@ -37,3 +37,16 @@ It needs the configurable `FakeIB` account values and the label lookup from 01.
   - [ ] DAILY P&L shows the amount without a percentage while net liquidation is unknown.
 - [ ] User stories 10–20 hold.
 - [ ] `uv run pytest` shows no failures beyond the 24 pre-existing ones listed in the spec's Further Notes.
+
+## Comments
+
+**2026-10-19, implementer (Claude agent), branch `gateway-account-bar-02`.**
+
+- `update_account()` reads each of the four bar values as None when IB didn't send it, builds the `Account` from the rest, and logs one WARNING per connection (`IB didn't send CashBalance; shown as --`), naming values by their TWS labels: `AccountCode`, `NetLiquidationByCurrency`, `CashBalance`, `BuyingPower`. `connect()` resets the flag. A genuine exception, such as an unparsable number, is still an ERROR.
+- Beyond the ticket:
+  - The WARNING also names a missing `AccountCode`. ACCOUNT then shows `--`.
+  - `daily_loss_limit_reached()` returned `None <= 0` (TypeError) with net liquidation unknown, which crashed any Open with `DAILY_LOSS_PERCENT` set. It now returns False there, as with no account. A test pins this as today's behavior. The out-of-scope follow-up will flip it.
+  - `Account.__str__` prints `--` for unknown values instead of raising.
+- Tests: client seam in `tests/test_account.py` (`drop(ib, name)` removes a value under either label). Bar seam in the new `tests/test_account_bar.py`.
+- CLAUDE.md is unchanged: no line was made wrong.
+- `uv run pytest`: 24 failed (the pre-existing set, same files and counts), 148 passed (131 + 17 new).
