@@ -1,6 +1,8 @@
 """The Account IBClient reports on connecting, whether TWS or IB Gateway
 sends the values (they label net liquidation and cash differently)."""
 
+import pytest
+
 from src.models import Account, TradingMode
 
 
@@ -14,8 +16,9 @@ async def reported_account(client, ports) -> Account:
     return account
 
 
-async def test_tws_values_fill_the_account(client, ib, ports):
-    ib.tws_account(net_liquidation="25000", cash="10000", buying_power="40000")
+@pytest.mark.parametrize("sender", ["tws_account", "gateway_account"])
+async def test_tws_and_gateway_values_fill_the_same_account(client, ib, ports, sender):
+    getattr(ib, sender)(net_liquidation="25000", cash="10000", buying_power="40000")
 
     assert await reported_account(client, ports) == Account(
         account_id="DU1",
