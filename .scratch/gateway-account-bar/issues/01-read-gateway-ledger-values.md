@@ -36,3 +36,13 @@ Supporting work:
 - [ ] `CLAUDE.md` is updated as described above.
 - [ ] `uv run pytest` shows no failures beyond the 24 pre-existing ones listed in the spec's Further Notes.
 - [ ] Manual check: `uv run app.py` against the paper Gateway fills the account bar.
+
+## Comments
+
+**2026-10-19, implementer (Claude agent), branch `gateway-account-bar-01`.**
+
+- `update_account()` looks up net liquidation and cash through `ledger_value()` and the label tuples `NET_LIQUIDATION_TAGS` / `CASH_BALANCE_TAGS` (module level in `src/ib_client.py`), always in `BASE`. The commented-out alternatives are gone. A value missing under both labels still fails the update with an ERROR, because ticket 02 owns that. `ledger_value()` already returns None for it.
+- `FakeIB`: `account_values` is a plain list returned by `accountValues()`. `tws_account(...)` is the default and `gateway_account(..., usd_net_liquidation, usd_cash)` sets the Gateway shape. A test can remove a value by filtering `ib.account_values`. Beyond the ticket, the TWS default now also sends `AccountCode` and `BuyingPower` (40000) as real TWS does. Its net liquidation and cash stay at 10000. AccountCode is taken from `accounts[0]` when the shape is built, so set `ib.accounts` first.
+- The new tests are in `tests/test_account.py`. The BASE-vs-USD test runs with both arrival orders, so a lookup that ignores currency fails it whichever order IB uses.
+- `uv run pytest`: 24 failed (the pre-existing set from the spec, same files and counts), 131 passed (125 + 6 new).
+- Manual check against the paper Gateway not done: agents don't connect to a real TWS/Gateway.
