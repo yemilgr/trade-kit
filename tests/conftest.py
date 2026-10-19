@@ -68,6 +68,9 @@ class FakeIB:
         # Connection: the API port connected to, and the accounts it manages
         self.connected_port: int | None = None
         self.accounts = ["DU1"]
+        # What ib.accountValues() returns: labelled as TWS sends them unless
+        # a test calls gateway_account()
+        self.tws_account()
         self.accountSummaryEvent = Event()
         self.updatePortfolioEvent = Event()
         self.positionEvent = Event()
@@ -92,9 +95,19 @@ class FakeIB:
         pass
 
     def accountValues(self):
-        return [
-            AccountValue(self.accounts[0], tag, "10000", "BASE", "")
-            for tag in ("NetLiquidationByCurrency", "CashBalance")
+        return self.account_values
+
+    def tws_account(self, net_liquidation="10000", cash="10000", buying_power="40000"):
+        """accounts[0]'s values as TWS labels them: net liquidation and cash
+        in the BASE currency."""
+        account = self.accounts[0]
+        self.account_values = [
+            AccountValue(account, "AccountCode", account, "", ""),
+            AccountValue(
+                account, "NetLiquidationByCurrency", net_liquidation, "BASE", ""
+            ),
+            AccountValue(account, "CashBalance", cash, "BASE", ""),
+            AccountValue(account, "BuyingPower", buying_power, "USD", ""),
         ]
 
     def reqPnL(self, account):
