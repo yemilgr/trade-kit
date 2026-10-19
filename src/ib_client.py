@@ -302,11 +302,20 @@ class IBClient:
             # Request account summary; an empty value counts as not sent
             account_values = [av for av in self.ib.accountValues() if av.value]
             account_dict: Dict[str, str] = {av.tag: av.value for av in account_values}
-            # Each is None if IB didn't send it: shown as unknown, never as 0
-            account_id = account_dict.get("AccountCode")
-            net_liquidation = ledger_value(account_values, NET_LIQUIDATION_TAGS)
-            cash_balance = ledger_value(account_values, CASH_BALANCE_TAGS)
-            buying_power = account_dict.get("BuyingPower")
+            # The bar's values by TWS label, which names a missing one whichever
+            # application sent the rest. None if IB didn't send it: shown as
+            # unknown, never as 0
+            values_by_tws_label: Dict[str, Optional[str]] = {
+                "AccountCode": account_dict.get("AccountCode"),
+                "NetLiquidationByCurrency": ledger_value(
+                    account_values, NET_LIQUIDATION_TAGS
+                ),
+                "CashBalance": ledger_value(account_values, CASH_BALANCE_TAGS),
+                "BuyingPower": account_dict.get("BuyingPower"),
+            }
+            account_id, net_liquidation, cash_balance, buying_power = (
+                values_by_tws_label.values()
+            )
 
             self.account = Account(
                 account_id=account_id or "",
@@ -320,14 +329,9 @@ class IBClient:
             if self.on_account_update:
                 self.on_account_update(self.account)
 
-            # Named by their TWS labels, whichever application sent the rest
-            sent = {
-                "AccountCode": account_id,
-                NET_LIQUIDATION_TAGS[0]: net_liquidation,
-                CASH_BALANCE_TAGS[0]: cash_balance,
-                "BuyingPower": buying_power,
-            }
-            missing = [tag for tag, value in sent.items() if value is None]
+            missing = [
+                tag for tag, value in values_by_tws_label.items() if value is None
+            ]
             if missing and not self._warned_missing:
                 self._warned_missing = True
                 self._log(
