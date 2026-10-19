@@ -29,7 +29,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
 | `ORDER_TP_PERCENT` | *(unset)* | Take profit % |
 | `ORDER_BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank |
-| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Unset = disabled |
+| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Not enforced while net liquidation is unknown (IB didn't send it). Unset = disabled |
 | `OPT_NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
 | `OPT_ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
 | `OPT_MIN_VOLUME` | `500` | Minimum contract volume for option selection (~1000 for index 0DTE) |
@@ -103,6 +103,7 @@ Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy
 ```
 statusbar          ← title + clock/mode
 account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | LOSS LIMIT | DAILY P&L | MODE | STATUS
+                     (a value IB didn't send shows --; one WARNING per connection names it)
 main_container
   left_col
     positions_panel  ← DataTable (row cursor; x/Enter closes, h closes half; rows green/red by Total P&L;
