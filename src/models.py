@@ -68,23 +68,43 @@ class OptRight(Enum):
 
 @dataclass
 class Account:
-    """Account information data model."""
+    """Account information data model.
+
+    None in cash, net liquidation or buying power means IB didn't send the
+    value: unknown, not zero. An empty account_id is unknown too.
+    """
 
     account_id: str
-    cash_balance: float = 0.0
-    net_liquidation: float = 0.0
-    buying_power: float = 0.0
+    cash_balance: Optional[float] = None
+    net_liquidation: Optional[float] = None
+    buying_power: Optional[float] = None
     daily_pnl: float = 0.0
     currency: str = "N/A"
 
+    def daily_pnl_percentage(self) -> float | None:
+        """Today's P&L as a percentage of start-of-day equity, or None while
+        net liquidation is unknown.
+
+        Matches IBKR's "Since prior Close": start-of-day equity is the
+        current net liquidation less today's P&L (0% if that comes out 0).
+        """
+        if self.net_liquidation is None:
+            return None
+        prior_equity = self.net_liquidation - self.daily_pnl
+        return self.daily_pnl / prior_equity * 100 if prior_equity else 0.0
+
     def __str__(self) -> str:
-        """Formatted string representation."""
+        """Formatted string representation; -- for an unknown value."""
+
+        def money(value: Optional[float]) -> str:
+            return "--" if value is None else f"${value:,.2f}"
+
         return (
-            f"Account: {self.account_id} | "
+            f"Account: {self.account_id or '--'} | "
             f"Currency: {self.currency} | "
-            f"Cash: ${self.cash_balance:,.2f} | "
-            f"Net Liq: ${self.net_liquidation:,.2f} | "
-            f"Buying Power: ${self.buying_power:,.2f} | "
+            f"Cash: {money(self.cash_balance)} | "
+            f"Net Liq: {money(self.net_liquidation)} | "
+            f"Buying Power: {money(self.buying_power)} | "
             f"Daily P&L: ${self.daily_pnl:,.2f}"
         )
 

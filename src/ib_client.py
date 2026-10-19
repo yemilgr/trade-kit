@@ -50,6 +50,11 @@ IB_PORTS: Dict[int, TradingMode] = {
     4001: TradingMode.LIVE,
 }
 
+# Labels of the ledger values the account bar reads: TWS's first, then IB
+# Gateway's, which prefixes them with $LEDGER-. Add a future rename here.
+NET_LIQUIDATION_TAGS = ("NetLiquidationByCurrency", "$LEDGER-NetLiquidationByCurrency")
+CASH_BALANCE_TAGS = ("CashBalance", "$LEDGER-CashBalance")
+
 
 async def port_listening(host: str, port: int, timeout: float) -> bool:
     """Whether something accepts TCP connections on host:port."""
@@ -74,6 +79,22 @@ def account_mode(accounts: List[str]) -> Optional[TradingMode]:
     if paper and not any(paper):
         return TradingMode.LIVE
     return None
+
+
+def ledger_value(
+    account_values: List[AccountValue], tags: tuple[str, ...]
+) -> Optional[str]:
+    """The BASE-currency value under the first of tags IB sent, or None."""
+    for tag in tags:
+        for value in account_values:
+            if value.tag == tag and value.currency == "BASE":
+                return value.value
+    return None
+
+
+def to_float(value: Optional[str]) -> Optional[float]:
+    """An account value as a number, None (unknown) if IB didn't send it."""
+    return None if value is None else float(value)
 
 
 def is_set(value: float) -> bool:
@@ -130,6 +151,8 @@ class IBClient:
         # Streamed symbols and the qualified contracts their lines were opened with
         self.subscriptions: Dict[str, Stock] = {}
         self._pnl_single_conids: set = set()
+        # Whether this connection already warned of account values IB didn't send
+        self._warned_missing = False
 
     def _log(self, level: LogLevel, message: str):
         """Internal logging method.
@@ -207,6 +230,8 @@ class IBClient:
             # our own PnLSingle bookkeeping must be reset too or a reconnect
             # will hit "assert key not in pnlSingleKey2ReqId" in reqPnLSingle.
             self._pnl_single_conids = set()
+            # A value still missing on this connection is reported again
+            self._warned_missing = False
 
             # Set up event handlers
             self.ib.accountSummaryEvent += self._on_account_summary
@@ -274,39 +299,45 @@ class IBClient:
             return
 
         try:
-            # Request account summary
-            account_values = self.ib.accountValues()
+            # Request account summary; an empty value counts as not sent
+            account_values = [av for av in self.ib.accountValues() if av.value]
             account_dict: Dict[str, str] = {av.tag: av.value for av in account_values}
-            net_liquidation = next(
-                (
-                    v
-                    for v in account_values
-                    if v.tag == "NetLiquidationByCurrency" and v.currency == "BASE"
+            # The bar's values by TWS label, which names a missing one whichever
+            # application sent the rest. None if IB didn't send it: shown as
+            # unknown, never as 0
+            values_by_tws_label: Dict[str, Optional[str]] = {
+                "AccountCode": account_dict.get("AccountCode"),
+                "NetLiquidationByCurrency": ledger_value(
+                    account_values, NET_LIQUIDATION_TAGS
                 ),
-                None,
-            ).value
-            cash_balance = next(
-                (
-                    v
-                    for v in account_values
-                    if v.tag == "CashBalance" and v.currency == "BASE"
-                ),
-                None,
-            ).value
+                "CashBalance": ledger_value(account_values, CASH_BALANCE_TAGS),
+                "BuyingPower": account_dict.get("BuyingPower"),
+            }
+            account_id, net_liquidation, cash_balance, buying_power = (
+                values_by_tws_label.values()
+            )
 
             self.account = Account(
-                account_id=account_dict.get("AccountCode", ""),
-                # net_liquidation=float(account_dict.get("NetLiquidation", "0")),
-                # cash_balance=float(account_dict.get("CashBalance", "0")),
-                net_liquidation=float(net_liquidation),
-                cash_balance=float(cash_balance),
-                buying_power=float(account_dict.get("BuyingPower", "0")),
+                account_id=account_id or "",
+                net_liquidation=to_float(net_liquidation),
+                cash_balance=to_float(cash_balance),
+                buying_power=to_float(buying_power),
                 daily_pnl=self.daily_pnl,
                 currency=account_dict.get("Currency", "USD"),
             )
 
             if self.on_account_update:
                 self.on_account_update(self.account)
+
+            missing = [
+                tag for tag, value in values_by_tws_label.items() if value is None
+            ]
+            if missing and not self._warned_missing:
+                self._warned_missing = True
+                self._log(
+                    LogLevel.WARNING,
+                    f"IB didn't send {', '.join(missing)}; shown as --",
+                )
 
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to update account: {str(e)}")
@@ -1353,27 +1384,37 @@ class IBClient:
 
         return trades
 
+    def daily_loss_limit(self) -> Optional[float]:
+        """The Daily Loss Limit in dollars: net_liquidation * DAILY_LOSS_PERCENT/100.
+
+        Returns None when the percent is unset or net liquidation is unknown
+        or <= 0.
+        """
+        pct = self.config.daily_loss_percent()
+        net_liquidation = self.account.net_liquidation if self.account else None
+        if not pct or net_liquidation is None or net_liquidation <= 0:
+            return None
+        return net_liquidation * (pct / 100)
+
     def daily_loss_limit_reached(self) -> bool:
         """True if today's P&L loss has hit the configured daily-loss cap.
 
         Compares IB's streamed daily P&L (realized + unrealized) against
-        net_liquidation * DAILY_LOSS_PERCENT/100. Disabled (returns False)
-        when the percent is unset or account/net-liq is unavailable, so
-        behavior is unchanged unless the user opts in.
+        daily_loss_limit(). Disabled (returns False) when there is no limit
+        (the percent is unset or net-liq is unavailable), so behavior is
+        unchanged unless the user opts in.
         """
-        pct = self.config.daily_loss_percent()
-        if not pct or not self.account or self.account.net_liquidation <= 0:
-            return False
-        limit = self.account.net_liquidation * (pct / 100)
-        return self.daily_pnl <= -limit
+        limit = self.daily_loss_limit()
+        return limit is not None and self.daily_pnl <= -limit
 
     def budget(self) -> Optional[float]:
         """Cash allotted to a single Open: ORDER_BUDGET_PERCENT of current cash.
 
-        Returns None when ORDER_BUDGET_PERCENT is unset or the account is unknown.
+        Returns None when ORDER_BUDGET_PERCENT is unset or the account or its
+        cash is unknown.
         """
         pct = self.config.budget_percent()
-        if not pct or not self.account:
+        if not pct or not self.account or self.account.cash_balance is None:
             return None
         return self.account.cash_balance * (pct / 100)
 

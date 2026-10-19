@@ -29,7 +29,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
 | `ORDER_TP_PERCENT` | *(unset)* | Take profit % |
 | `ORDER_BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank |
-| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Unset = disabled |
+| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Not enforced while net liquidation is unknown (IB didn't send it). Unset = disabled |
 | `OPT_NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
 | `OPT_ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
 | `OPT_MIN_VOLUME` | `500` | Minimum contract volume for option selection (~1000 for index 0DTE) |
@@ -86,7 +86,7 @@ Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy
 
 ### Connection
 
-`IBClient.connect()` TCP-probes every port in `IB_PORTS` (`src/ib_client.py`: 7497 paper / 7496 live TWS, 4002 paper / 4001 live Gateway) in parallel on every call, so `r` rediscovers. None listening → ERROR listing the ports tried. Paper and live both listening → ERROR, no connection (never guess: the wrong pick trades real money). Otherwise it connects to the first listening port and cross-checks `managedAccounts()`: paper IDs start with `D`; a mismatch with the port's mode disconnects with an ERROR. `client.mode` (`TradingMode`, None while disconnected) drives the MODE badge and clock; a mode switch across reconnects logs a WARNING and resets `daily_pnl` (kept on a same-mode reconnect: a flat account may not stream P&L again until its next trade). Tests override `client.ports` with local listening sockets (`Ports` in `tests/conftest.py`).
+`IBClient.connect()` TCP-probes every port in `IB_PORTS` (`src/ib_client.py`: 7497 paper / 7496 live TWS, 4002 paper / 4001 live Gateway) in parallel on every call, so `r` rediscovers. None listening → ERROR listing the ports tried. Paper and live both listening → ERROR, no connection (never guess: the wrong pick trades real money). Otherwise it connects to the first listening port and cross-checks `managedAccounts()`: paper IDs start with `D`; a mismatch with the port's mode disconnects with an ERROR. `client.mode` (`TradingMode`, None while disconnected) drives the MODE badge and clock; a mode switch across reconnects logs a WARNING and resets `daily_pnl` (kept on a same-mode reconnect: a flat account may not stream P&L again until its next trade). TWS and Gateway label net liquidation and cash differently (`NetLiquidationByCurrency` / `CashBalance`, which Gateway prefixes with `$LEDGER-`), so `update_account()` reads both labels, TWS's first, in the `BASE` currency (`NET_LIQUIDATION_TAGS` / `CASH_BALANCE_TAGS`). Tests override `client.ports` with local listening sockets (`Ports` in `tests/conftest.py`).
 
 ### Data flow
 
@@ -102,7 +102,8 @@ Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy
 
 ```
 statusbar          ← title + clock/mode
-account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | MODE | STATUS
+account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | LOSS LIMIT | DAILY P&L | MODE | STATUS
+                     (a value IB didn't send shows --; one WARNING per connection names it)
 main_container
   left_col
     positions_panel  ← DataTable (row cursor; x/Enter closes, h closes half; rows green/red by Total P&L;
