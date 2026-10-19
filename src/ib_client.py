@@ -50,6 +50,11 @@ IB_PORTS: Dict[int, TradingMode] = {
     4001: TradingMode.LIVE,
 }
 
+# Labels of the ledger values the account bar reads: TWS's first, then IB
+# Gateway's, which prefixes them with $LEDGER-. Add a future rename here.
+NET_LIQUIDATION_TAGS = ("NetLiquidationByCurrency", "$LEDGER-NetLiquidationByCurrency")
+CASH_BALANCE_TAGS = ("CashBalance", "$LEDGER-CashBalance")
+
 
 async def port_listening(host: str, port: int, timeout: float) -> bool:
     """Whether something accepts TCP connections on host:port."""
@@ -73,6 +78,17 @@ def account_mode(accounts: List[str]) -> Optional[TradingMode]:
         return TradingMode.PAPER
     if paper and not any(paper):
         return TradingMode.LIVE
+    return None
+
+
+def ledger_value(
+    account_values: List[AccountValue], tags: tuple[str, ...]
+) -> Optional[str]:
+    """The BASE-currency value under the first of tags IB sent, or None."""
+    for tag in tags:
+        for value in account_values:
+            if value.tag == tag and value.currency == "BASE":
+                return value.value
     return None
 
 
@@ -277,27 +293,11 @@ class IBClient:
             # Request account summary
             account_values = self.ib.accountValues()
             account_dict: Dict[str, str] = {av.tag: av.value for av in account_values}
-            net_liquidation = next(
-                (
-                    v
-                    for v in account_values
-                    if v.tag == "NetLiquidationByCurrency" and v.currency == "BASE"
-                ),
-                None,
-            ).value
-            cash_balance = next(
-                (
-                    v
-                    for v in account_values
-                    if v.tag == "CashBalance" and v.currency == "BASE"
-                ),
-                None,
-            ).value
+            net_liquidation = ledger_value(account_values, NET_LIQUIDATION_TAGS)
+            cash_balance = ledger_value(account_values, CASH_BALANCE_TAGS)
 
             self.account = Account(
                 account_id=account_dict.get("AccountCode", ""),
-                # net_liquidation=float(account_dict.get("NetLiquidation", "0")),
-                # cash_balance=float(account_dict.get("CashBalance", "0")),
                 net_liquidation=float(net_liquidation),
                 cash_balance=float(cash_balance),
                 buying_power=float(account_dict.get("BuyingPower", "0")),

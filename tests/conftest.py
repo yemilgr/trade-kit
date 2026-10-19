@@ -68,6 +68,9 @@ class FakeIB:
         # Connection: the API port connected to, and the accounts it manages
         self.connected_port: int | None = None
         self.accounts = ["DU1"]
+        # What ib.accountValues() returns: labelled as TWS sends them unless
+        # a test calls gateway_account()
+        self.tws_account()
         self.accountSummaryEvent = Event()
         self.updatePortfolioEvent = Event()
         self.positionEvent = Event()
@@ -92,10 +95,45 @@ class FakeIB:
         pass
 
     def accountValues(self):
-        return [
-            AccountValue(self.accounts[0], tag, "10000", "BASE", "")
-            for tag in ("NetLiquidationByCurrency", "CashBalance")
+        return self.account_values
+
+    def tws_account(self, net_liquidation="10000", cash="10000", buying_power="40000"):
+        """accounts[0]'s values as TWS labels them: net liquidation and cash
+        in the BASE currency."""
+        account = self.accounts[0]
+        self.account_values = [
+            AccountValue(account, "AccountCode", account, "", ""),
+            AccountValue(
+                account, "NetLiquidationByCurrency", net_liquidation, "BASE", ""
+            ),
+            AccountValue(account, "CashBalance", cash, "BASE", ""),
+            AccountValue(account, "BuyingPower", buying_power, "USD", ""),
         ]
+
+    def gateway_account(
+        self,
+        net_liquidation="10000",
+        cash="10000",
+        buying_power="40000",
+        usd_net_liquidation=None,
+        usd_cash=None,
+    ):
+        """accounts[0]'s values as a paper Gateway sent them (2026-10-19):
+        net liquidation and cash prefixed $LEDGER- and sent in BASE and in
+        USD (the usd_ amounts, else the BASE ones)."""
+        account = self.accounts[0]
+        self.account_values = [
+            AccountValue(account, "AccountCode", account, "", ""),
+            AccountValue(account, "BuyingPower", buying_power, "USD", ""),
+        ]
+        for tag, base, usd in (
+            ("NetLiquidationByCurrency", net_liquidation, usd_net_liquidation),
+            ("CashBalance", cash, usd_cash),
+        ):
+            self.account_values += [
+                AccountValue(account, f"$LEDGER-{tag}", base, "BASE", ""),
+                AccountValue(account, f"$LEDGER-{tag}", usd or base, "USD", ""),
+            ]
 
     def reqPnL(self, account):
         pass
