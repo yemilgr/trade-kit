@@ -50,3 +50,13 @@ It needs the configurable `FakeIB` account values and the label lookup from 01.
 - Tests: client seam in `tests/test_account.py` (`drop(ib, name)` removes a value under either label). Bar seam in the new `tests/test_account_bar.py`.
 - CLAUDE.md is unchanged: no line was made wrong.
 - `uv run pytest`: 24 failed (the pre-existing set, same files and counts), 148 passed (131 + 17 new).
+
+**2026-10-19, review fixes (Claude agent), branch `gateway-account-bar-review`.**
+
+- Spec and ticket 01: the `BUDGET: N/A (…, no cash data)` text and the Budget in dollars are in the stock Open dialog; the option dialog shows no Budget. User story 6 is now about option Opens being sized from the Budget and filtered by it.
+- `FakeIB.gateway_account()` also sends `NetLiquidation` and `TotalCashValue` in USD (the USD amounts), as the real Gateway did. Switching `update_account()` to them now fails the BASE-vs-USD test.
+- An empty account value counts as not sent: `--` (None in `Account`) and named in the WARNING, instead of an ERROR for the whole update. A value that isn't a number is still an ERROR. Tests: `test_an_empty_value_counts_as_not_sent`, `test_a_value_that_is_not_a_number_is_an_error`.
+- `IBClient.daily_loss_limit()` (dollars, None when the percent is unset or net liquidation is unknown or <= 0) is used by `daily_loss_limit_reached()` and the LOSS LIMIT cell. `Account.daily_pnl_percentage()` (None while net liquidation is unknown) is used by the DAILY P&L cell. The bar tests now keep the shown `Account` on the client, as `IBClient` does. LOSS LIMIT now shows `--`, not a dollar amount, when net liquidation is <= 0, matching the check, which is off there.
+- `update_account()` reads the four values once into `values_by_tws_label` and uses it for the `Account` and for the WARNING.
+- CLAUDE.md: the `account_bar` line says a value IB didn't send shows `--`; the `DAILY_LOSS_PERCENT` row says the limit isn't enforced while net liquidation is unknown.
+- `uv run pytest`: 24 failed (the pre-existing set), 153 passed (148 + 5 new).

@@ -120,19 +120,27 @@ class FakeIB:
     ):
         """accounts[0]'s values as a paper Gateway sent them (2026-10-19):
         net liquidation and cash prefixed $LEDGER- and sent in BASE and in
-        USD (the usd_ amounts, else the BASE ones)."""
+        USD (the usd_ amounts, else the BASE ones), plus the USD amounts as
+        NetLiquidation and TotalCashValue, which trade-kit doesn't read."""
         account = self.accounts[0]
         self.account_values = [
             AccountValue(account, "AccountCode", account, "", ""),
             AccountValue(account, "BuyingPower", buying_power, "USD", ""),
         ]
-        for tag, base, usd in (
-            ("NetLiquidationByCurrency", net_liquidation, usd_net_liquidation),
-            ("CashBalance", cash, usd_cash),
+        for tag, usd_tag, base, usd in (
+            (
+                "NetLiquidationByCurrency",
+                "NetLiquidation",
+                net_liquidation,
+                usd_net_liquidation,
+            ),
+            ("CashBalance", "TotalCashValue", cash, usd_cash),
         ):
+            usd = usd or base
             self.account_values += [
                 AccountValue(account, f"$LEDGER-{tag}", base, "BASE", ""),
-                AccountValue(account, f"$LEDGER-{tag}", usd or base, "USD", ""),
+                AccountValue(account, f"$LEDGER-{tag}", usd, "USD", ""),
+                AccountValue(account, usd_tag, usd, "USD", ""),
             ]
 
     def reqPnL(self, account):

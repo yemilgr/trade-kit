@@ -81,6 +81,18 @@ class Account:
     daily_pnl: float = 0.0
     currency: str = "N/A"
 
+    def daily_pnl_percentage(self) -> float | None:
+        """Today's P&L as a percentage of start-of-day equity, or None while
+        net liquidation is unknown.
+
+        Matches IBKR's "Since prior Close": start-of-day equity is the
+        current net liquidation less today's P&L (0% if that comes out 0).
+        """
+        if self.net_liquidation is None:
+            return None
+        prior_equity = self.net_liquidation - self.daily_pnl
+        return self.daily_pnl / prior_equity * 100 if prior_equity else 0.0
+
     def __str__(self) -> str:
         """Formatted string representation; -- for an unknown value."""
 

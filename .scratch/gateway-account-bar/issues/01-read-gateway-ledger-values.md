@@ -11,7 +11,7 @@ When trade-kit is connected to IB Gateway, the account bar fills in exactly as i
 
 Because CASH and NET LIQ are now known on Gateway:
 
-- The Budget works there: Auto Quantity sizes blank-quantity stock Opens, and the option Open dialog shows the Budget in dollars.
+- The Budget works there: Auto Quantity sizes blank-quantity stock Opens, the stock Open dialog shows the Budget in dollars, and option Opens are sized from the Budget and filtered by it.
 - The Daily Loss Limit is enforced there.
 
 On TWS nothing changes.

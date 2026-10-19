@@ -299,14 +299,23 @@ class IBClient:
             return
 
         try:
-            # Request account summary
-            account_values = self.ib.accountValues()
+            # Request account summary; an empty value counts as not sent
+            account_values = [av for av in self.ib.accountValues() if av.value]
             account_dict: Dict[str, str] = {av.tag: av.value for av in account_values}
-            # Each is None if IB didn't send it: shown as unknown, never as 0
-            account_id = account_dict.get("AccountCode")
-            net_liquidation = ledger_value(account_values, NET_LIQUIDATION_TAGS)
-            cash_balance = ledger_value(account_values, CASH_BALANCE_TAGS)
-            buying_power = account_dict.get("BuyingPower")
+            # The bar's values by TWS label, which names a missing one whichever
+            # application sent the rest. None if IB didn't send it: shown as
+            # unknown, never as 0
+            values_by_tws_label: Dict[str, Optional[str]] = {
+                "AccountCode": account_dict.get("AccountCode"),
+                "NetLiquidationByCurrency": ledger_value(
+                    account_values, NET_LIQUIDATION_TAGS
+                ),
+                "CashBalance": ledger_value(account_values, CASH_BALANCE_TAGS),
+                "BuyingPower": account_dict.get("BuyingPower"),
+            }
+            account_id, net_liquidation, cash_balance, buying_power = (
+                values_by_tws_label.values()
+            )
 
             self.account = Account(
                 account_id=account_id or "",
@@ -320,14 +329,9 @@ class IBClient:
             if self.on_account_update:
                 self.on_account_update(self.account)
 
-            # Named by their TWS labels, whichever application sent the rest
-            sent = {
-                "AccountCode": account_id,
-                NET_LIQUIDATION_TAGS[0]: net_liquidation,
-                CASH_BALANCE_TAGS[0]: cash_balance,
-                "BuyingPower": buying_power,
-            }
-            missing = [tag for tag, value in sent.items() if value is None]
+            missing = [
+                tag for tag, value in values_by_tws_label.items() if value is None
+            ]
             if missing and not self._warned_missing:
                 self._warned_missing = True
                 self._log(
@@ -1380,20 +1384,28 @@ class IBClient:
 
         return trades
 
-    def daily_loss_limit_reached(self) -> bool:
-        """True if today's P&L loss has hit the configured daily-loss cap.
+    def daily_loss_limit(self) -> Optional[float]:
+        """The Daily Loss Limit in dollars: net_liquidation * DAILY_LOSS_PERCENT/100.
 
-        Compares IB's streamed daily P&L (realized + unrealized) against
-        net_liquidation * DAILY_LOSS_PERCENT/100. Disabled (returns False)
-        when the percent is unset or account/net-liq is unavailable, so
-        behavior is unchanged unless the user opts in.
+        Returns None when the percent is unset or net liquidation is unknown
+        or <= 0.
         """
         pct = self.config.daily_loss_percent()
         net_liquidation = self.account.net_liquidation if self.account else None
         if not pct or net_liquidation is None or net_liquidation <= 0:
-            return False
-        limit = net_liquidation * (pct / 100)
-        return self.daily_pnl <= -limit
+            return None
+        return net_liquidation * (pct / 100)
+
+    def daily_loss_limit_reached(self) -> bool:
+        """True if today's P&L loss has hit the configured daily-loss cap.
+
+        Compares IB's streamed daily P&L (realized + unrealized) against
+        daily_loss_limit(). Disabled (returns False) when there is no limit
+        (the percent is unset or net-liq is unavailable), so behavior is
+        unchanged unless the user opts in.
+        """
+        limit = self.daily_loss_limit()
+        return limit is not None and self.daily_pnl <= -limit
 
     def budget(self) -> Optional[float]:
         """Cash allotted to a single Open: ORDER_BUDGET_PERCENT of current cash.

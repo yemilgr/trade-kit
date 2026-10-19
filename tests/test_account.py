@@ -18,6 +18,16 @@ def drop(ib, name):
     ]
 
 
+def send(ib, name, text):
+    """Send text as the value IB labels name, with or without $LEDGER-."""
+    ib.account_values = [
+        value._replace(value=text)
+        if value.tag.removeprefix("$LEDGER-") == name
+        else value
+        for value in ib.account_values
+    ]
+
+
 async def reported_account(client, ports) -> Account:
     """The Account connect() passes to on_account_update."""
     updates = []
@@ -111,6 +121,38 @@ async def test_a_missing_value_is_unknown_not_zero(
     assert getattr(account, field) == unknown
     [warning] = messages(logs, LogLevel.WARNING)
     assert name in warning
+
+
+@pytest.mark.parametrize(
+    "name, field, unknown",
+    [
+        ("AccountCode", "account_id", ""),
+        ("NetLiquidationByCurrency", "net_liquidation", None),
+        ("CashBalance", "cash_balance", None),
+        ("BuyingPower", "buying_power", None),
+    ],
+)
+async def test_an_empty_value_counts_as_not_sent(
+    client, ib, ports, logs, name, field, unknown
+):
+    send(ib, name, "")
+
+    account = await reported_account(client, ports)
+
+    assert getattr(account, field) == unknown
+    [warning] = messages(logs, LogLevel.WARNING)
+    assert name in warning
+    assert messages(logs, LogLevel.ERROR) == []
+
+
+async def test_a_value_that_is_not_a_number_is_an_error(client, ib, ports, logs):
+    send(ib, "CashBalance", "n/a")
+    client.ports = {await ports.listen(): TradingMode.PAPER}
+
+    assert await client.connect()
+
+    [error] = messages(logs, LogLevel.ERROR)
+    assert "Failed to update account" in error
 
 
 async def test_missing_cash_leaves_no_budget_to_size_a_blank_quantity_open(

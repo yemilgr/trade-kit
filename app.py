@@ -558,30 +558,28 @@ class TradingApp(App):
         sign = "+" if pnl >= 0 else ""
         pnl_style = "bold lime" if pnl >= 0 else "bold red"
         daily_pnl = f"{sign}${pnl:,.2f}"
-        # Percent vs. prior-close (start-of-day) equity, matching IBKR's
-        # "Since prior Close": start equity = current net liq - today's P&L.
-        # The amount alone while net liq is unknown, like REAL(%) without a base.
-        if account.net_liquidation is not None:
-            prior_equity = account.net_liquidation - pnl
-            pct = pnl / prior_equity * 100 if prior_equity else 0.0
+        # The amount alone while net liq is unknown, like REAL(%) without a base
+        pct = account.daily_pnl_percentage()
+        if pct is not None:
             daily_pnl += f" ({sign}{pct:.2f}%)"
         self.query_one("#account_daily_pnl", Static).update(
             Text(daily_pnl, style=pnl_style)
         )
 
         loss_pct = self.config.daily_loss_percent()
+        loss_limit = self.client.daily_loss_limit()
         loss_limit_widget = self.query_one("#account_loss_limit", Static)
-        if loss_pct and account.net_liquidation is None:
+        if not loss_pct:
+            loss_limit_widget.update(Text("OFF", style="dim"))
+        elif loss_limit is None:
+            # Never a limit computed from an unknown net liq
             loss_limit_widget.update("--")
-        elif loss_pct:
-            limit = account.net_liquidation * (loss_pct / 100)
+        else:
             reached = self.client.daily_loss_limit_reached()
             limit_style = "bold red" if reached else "bold white"
             loss_limit_widget.update(
-                Text(f"${limit:,.0f} ({loss_pct}%)", style=limit_style)
+                Text(f"${loss_limit:,.0f} ({loss_pct}%)", style=limit_style)
             )
-        else:
-            loss_limit_widget.update(Text("OFF", style="dim"))
 
     def on_positions_update(self, positions: list[Position]):
         self._positions = positions
