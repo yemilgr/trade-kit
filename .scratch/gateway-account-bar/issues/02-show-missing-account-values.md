@@ -1,6 +1,6 @@
 # 02 — Show missing account values as `--`
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 
 Spec: [../spec.md](../spec.md). Vocabulary: `GLOSSARY.md` → Sizing and risk, P&L.

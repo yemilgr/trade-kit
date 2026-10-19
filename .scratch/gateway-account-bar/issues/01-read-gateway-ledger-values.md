@@ -1,6 +1,6 @@
 # 01 — Read Gateway's `$LEDGER-` account values
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: None (can start immediately)
 
 Spec: [../spec.md](../spec.md). Vocabulary: `GLOSSARY.md` → Sizing and risk.
@@ -46,3 +46,5 @@ Supporting work:
 - The new tests are in `tests/test_account.py`. The BASE-vs-USD test runs with both arrival orders, so a lookup that ignores currency fails it whichever order IB uses.
 - `uv run pytest`: 24 failed (the pre-existing set from the spec, same files and counts), 131 passed (125 + 6 new).
 - Manual check against the paper Gateway not done: agents don't connect to a real TWS/Gateway.
+
+**2026-10-19, orchestrator, integration branch `gateway-account-bar` (1a26359).** Manual check against the paper Gateway (port 4002, account DUN815011): the real `IBClient` on a spare client ID (917, no orders) connected and reported account DUN815011, cash $2,500.00, net liquidation $2,500.00, buying power $16,666.67, Budget $1,250, with no ERROR. Seeing the filled account bar in the TUI (`uv run app.py`) is left to the user.
