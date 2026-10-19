@@ -9,7 +9,7 @@ When trade-kit connects to IB Gateway instead of TWS, the account bar stays blan
 On Gateway the trader can't see their balance, and the Budget can't be sized:
 
 - CASH is what the Budget is computed from, so a stock Open with a blank quantity is refused for lack of cash.
-- The option Open dialog shows `BUDGET: N/A (no cash data)`.
+- The stock Open dialog shows `BUDGET: N/A (…, no cash data)` instead of the Budget in dollars.
 
 The cause is that Gateway labels two ledger values differently from TWS:
 
@@ -39,7 +39,7 @@ A missing value is shown as unknown, never as `$0`.
 3. As a trader who sometimes runs TWS and sometimes Gateway, I want the same account to show the same values on either, so that I don't have to care which one trade-kit connected to.
 4. As a trader on Gateway, I want the Budget computed from the same cash balance as on TWS, so that my Opens are sized the same on both.
 5. As a trader on Gateway, I want Auto Quantity to work for stock Opens, so that leaving the quantity blank sizes the Open from the Budget instead of refusing it for lack of cash.
-6. As a trader on Gateway, I want the option Open dialog to show my Budget in dollars, so that I know how much the selected contract can cost.
+6. As a trader on Gateway, I want option Opens sized from the Budget and contracts the Budget can't afford skipped, as on TWS, so that an option Open buys as many contracts as the Budget allows instead of 1.
 7. As a trader on Gateway with `DAILY_LOSS_PERCENT` set, I want the LOSS LIMIT cell to show the dollar limit, so that I know how much I can lose today before Opens are refused.
 8. As a trader on Gateway with `DAILY_LOSS_PERCENT` set, I want the Daily Loss Limit enforced, so that Opens are refused once the day's loss reaches it, just as on TWS.
 9. As a trader on Gateway, I want DAILY P&L shown with its percentage of start-of-day equity, so that it reads the same as on TWS.
@@ -70,7 +70,7 @@ A missing value is shown as unknown, never as `$0`.
   - `daily_pnl` comes from its own stream and doesn't change.
 - **A missing value no longer fails the update.** `update_account()` builds the `Account` from whatever arrived and passes it to `on_account_update`. It then logs a WARNING that lists every missing value by its TWS label, at most once per connection. A reconnect resets this, so a value still missing after `r` is reported again. A genuine exception (not a missing value) is still logged as an ERROR.
 - **Code that reads the account treats None the way it treats "no account" today.** These behaviors stay unchanged here (see Out of Scope):
-  - `budget()` returns None while cash is unknown, so a blank-quantity stock Open is refused with the existing "account cash is unavailable" message, and the option Open dialog shows `BUDGET: N/A`.
+  - `budget()` returns None while cash is unknown, so a blank-quantity stock Open is refused with the existing "account cash is unavailable" message, and the stock Open dialog shows `BUDGET: N/A`.
   - `daily_loss_limit_reached()` returns False while net liquidation is unknown, as it does today with no account.
   - An option Open with no Budget still buys 1 contract.
 - **Account bar rendering.** `TradingApp.on_account_update()` renders unknown values as follows:
