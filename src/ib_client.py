@@ -92,6 +92,11 @@ def ledger_value(
     return None
 
 
+def to_float(value: Optional[str]) -> Optional[float]:
+    """An account value as a number, None (unknown) if IB didn't send it."""
+    return None if value is None else float(value)
+
+
 def is_set(value: float) -> bool:
     """Whether IB populated a numeric field.
 
@@ -146,6 +151,8 @@ class IBClient:
         # Streamed symbols and the qualified contracts their lines were opened with
         self.subscriptions: Dict[str, Stock] = {}
         self._pnl_single_conids: set = set()
+        # Whether this connection already warned of account values IB didn't send
+        self._warned_missing = False
 
     def _log(self, level: LogLevel, message: str):
         """Internal logging method.
@@ -223,6 +230,8 @@ class IBClient:
             # our own PnLSingle bookkeeping must be reset too or a reconnect
             # will hit "assert key not in pnlSingleKey2ReqId" in reqPnLSingle.
             self._pnl_single_conids = set()
+            # A value still missing on this connection is reported again
+            self._warned_missing = False
 
             # Set up event handlers
             self.ib.accountSummaryEvent += self._on_account_summary
@@ -293,20 +302,38 @@ class IBClient:
             # Request account summary
             account_values = self.ib.accountValues()
             account_dict: Dict[str, str] = {av.tag: av.value for av in account_values}
+            # Each is None if IB didn't send it: shown as unknown, never as 0
+            account_id = account_dict.get("AccountCode")
             net_liquidation = ledger_value(account_values, NET_LIQUIDATION_TAGS)
             cash_balance = ledger_value(account_values, CASH_BALANCE_TAGS)
+            buying_power = account_dict.get("BuyingPower")
 
             self.account = Account(
-                account_id=account_dict.get("AccountCode", ""),
-                net_liquidation=float(net_liquidation),
-                cash_balance=float(cash_balance),
-                buying_power=float(account_dict.get("BuyingPower", "0")),
+                account_id=account_id or "",
+                net_liquidation=to_float(net_liquidation),
+                cash_balance=to_float(cash_balance),
+                buying_power=to_float(buying_power),
                 daily_pnl=self.daily_pnl,
                 currency=account_dict.get("Currency", "USD"),
             )
 
             if self.on_account_update:
                 self.on_account_update(self.account)
+
+            # Named by their TWS labels, whichever application sent the rest
+            sent = {
+                "AccountCode": account_id,
+                NET_LIQUIDATION_TAGS[0]: net_liquidation,
+                CASH_BALANCE_TAGS[0]: cash_balance,
+                "BuyingPower": buying_power,
+            }
+            missing = [tag for tag, value in sent.items() if value is None]
+            if missing and not self._warned_missing:
+                self._warned_missing = True
+                self._log(
+                    LogLevel.WARNING,
+                    f"IB didn't send {', '.join(missing)}; shown as --",
+                )
 
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to update account: {str(e)}")
@@ -1362,18 +1389,20 @@ class IBClient:
         behavior is unchanged unless the user opts in.
         """
         pct = self.config.daily_loss_percent()
-        if not pct or not self.account or self.account.net_liquidation <= 0:
+        net_liquidation = self.account.net_liquidation if self.account else None
+        if not pct or net_liquidation is None or net_liquidation <= 0:
             return False
-        limit = self.account.net_liquidation * (pct / 100)
+        limit = net_liquidation * (pct / 100)
         return self.daily_pnl <= -limit
 
     def budget(self) -> Optional[float]:
         """Cash allotted to a single Open: ORDER_BUDGET_PERCENT of current cash.
 
-        Returns None when ORDER_BUDGET_PERCENT is unset or the account is unknown.
+        Returns None when ORDER_BUDGET_PERCENT is unset or the account or its
+        cash is unknown.
         """
         pct = self.config.budget_percent()
-        if not pct or not self.account:
+        if not pct or not self.account or self.account.cash_balance is None:
             return None
         return self.account.cash_balance * (pct / 100)
 

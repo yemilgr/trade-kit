@@ -68,23 +68,31 @@ class OptRight(Enum):
 
 @dataclass
 class Account:
-    """Account information data model."""
+    """Account information data model.
+
+    None in cash, net liquidation or buying power means IB didn't send the
+    value: unknown, not zero. An empty account_id is unknown too.
+    """
 
     account_id: str
-    cash_balance: float = 0.0
-    net_liquidation: float = 0.0
-    buying_power: float = 0.0
+    cash_balance: Optional[float] = None
+    net_liquidation: Optional[float] = None
+    buying_power: Optional[float] = None
     daily_pnl: float = 0.0
     currency: str = "N/A"
 
     def __str__(self) -> str:
-        """Formatted string representation."""
+        """Formatted string representation; -- for an unknown value."""
+
+        def money(value: Optional[float]) -> str:
+            return "--" if value is None else f"${value:,.2f}"
+
         return (
-            f"Account: {self.account_id} | "
+            f"Account: {self.account_id or '--'} | "
             f"Currency: {self.currency} | "
-            f"Cash: ${self.cash_balance:,.2f} | "
-            f"Net Liq: ${self.net_liquidation:,.2f} | "
-            f"Buying Power: ${self.buying_power:,.2f} | "
+            f"Cash: {money(self.cash_balance)} | "
+            f"Net Liq: {money(self.net_liquidation)} | "
+            f"Buying Power: {money(self.buying_power)} | "
             f"Daily P&L: ${self.daily_pnl:,.2f}"
         )
 
