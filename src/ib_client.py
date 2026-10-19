@@ -1380,20 +1380,28 @@ class IBClient:
 
         return trades
 
-    def daily_loss_limit_reached(self) -> bool:
-        """True if today's P&L loss has hit the configured daily-loss cap.
+    def daily_loss_limit(self) -> Optional[float]:
+        """The Daily Loss Limit in dollars: net_liquidation * DAILY_LOSS_PERCENT/100.
 
-        Compares IB's streamed daily P&L (realized + unrealized) against
-        net_liquidation * DAILY_LOSS_PERCENT/100. Disabled (returns False)
-        when the percent is unset or account/net-liq is unavailable, so
-        behavior is unchanged unless the user opts in.
+        Returns None when the percent is unset or net liquidation is unknown
+        or <= 0.
         """
         pct = self.config.daily_loss_percent()
         net_liquidation = self.account.net_liquidation if self.account else None
         if not pct or net_liquidation is None or net_liquidation <= 0:
-            return False
-        limit = net_liquidation * (pct / 100)
-        return self.daily_pnl <= -limit
+            return None
+        return net_liquidation * (pct / 100)
+
+    def daily_loss_limit_reached(self) -> bool:
+        """True if today's P&L loss has hit the configured daily-loss cap.
+
+        Compares IB's streamed daily P&L (realized + unrealized) against
+        daily_loss_limit(). Disabled (returns False) when there is no limit
+        (the percent is unset or net-liq is unavailable), so behavior is
+        unchanged unless the user opts in.
+        """
+        limit = self.daily_loss_limit()
+        return limit is not None and self.daily_pnl <= -limit
 
     def budget(self) -> Optional[float]:
         """Cash allotted to a single Open: ORDER_BUDGET_PERCENT of current cash.

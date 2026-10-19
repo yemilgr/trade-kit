@@ -567,18 +567,19 @@ class TradingApp(App):
         )
 
         loss_pct = self.config.daily_loss_percent()
+        loss_limit = self.client.daily_loss_limit()
         loss_limit_widget = self.query_one("#account_loss_limit", Static)
-        if loss_pct and account.net_liquidation is None:
+        if not loss_pct:
+            loss_limit_widget.update(Text("OFF", style="dim"))
+        elif loss_limit is None:
+            # Never a limit computed from an unknown net liq
             loss_limit_widget.update("--")
-        elif loss_pct:
-            limit = account.net_liquidation * (loss_pct / 100)
+        else:
             reached = self.client.daily_loss_limit_reached()
             limit_style = "bold red" if reached else "bold white"
             loss_limit_widget.update(
-                Text(f"${limit:,.0f} ({loss_pct}%)", style=limit_style)
+                Text(f"${loss_limit:,.0f} ({loss_pct}%)", style=limit_style)
             )
-        else:
-            loss_limit_widget.update(Text("OFF", style="dim"))
 
     def on_positions_update(self, positions: list[Position]):
         self._positions = positions

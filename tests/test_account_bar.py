@@ -20,6 +20,13 @@ KNOWN = Account(
 )
 
 
+def show(app, account):
+    """What IBClient does with each account update: keep it as its account,
+    then pass it to the bar."""
+    app.client.account = account
+    app.on_account_update(account)
+
+
 def cells(app) -> dict[str, str]:
     return {cell: str(app.query_one(f"#{cell}", Static).content) for cell in CELLS}
 
@@ -27,7 +34,7 @@ def cells(app) -> dict[str, str]:
 async def test_known_values_render_in_whole_dollars(app, monkeypatch):
     monkeypatch.setenv("DAILY_LOSS_PERCENT", "5")
     async with app.run_test():
-        app.on_account_update(KNOWN)
+        show(app, KNOWN)
 
         assert cells(app) == {
             "account_id": "DU1",
@@ -52,11 +59,11 @@ async def test_an_unknown_value_renders_dashes_and_the_rest_still_show(
     app, field, unknown, cell
 ):
     async with app.run_test():
-        app.on_account_update(KNOWN)
+        show(app, KNOWN)
         before = cells(app)
 
         # e.g. after a reconnect on which IB didn't send it
-        app.on_account_update(dataclasses.replace(KNOWN, **{field: unknown}))
+        show(app, dataclasses.replace(KNOWN, **{field: unknown}))
 
         after = cells(app)
         assert after[cell] == "--"
@@ -78,17 +85,15 @@ async def test_loss_limit_is_unknown_without_net_liquidation_unless_it_is_off(
     if loss_percent:
         monkeypatch.setenv("DAILY_LOSS_PERCENT", loss_percent)
     async with app.run_test():
-        app.on_account_update(KNOWN)
+        show(app, KNOWN)
 
-        app.on_account_update(
-            dataclasses.replace(KNOWN, net_liquidation=net_liquidation)
-        )
+        show(app, dataclasses.replace(KNOWN, net_liquidation=net_liquidation))
 
         assert cells(app)["account_loss_limit"] == shown
 
 
 async def test_daily_pnl_shows_no_percentage_while_net_liquidation_is_unknown(app):
     async with app.run_test():
-        app.on_account_update(dataclasses.replace(KNOWN, net_liquidation=None))
+        show(app, dataclasses.replace(KNOWN, net_liquidation=None))
 
         assert cells(app)["account_daily_pnl"] == "+$200.00"
