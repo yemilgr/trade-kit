@@ -2,8 +2,10 @@
 sends the values (they label net liquidation and cash differently)."""
 
 import pytest
+from ib_async import PnL
 
-from src.models import Account, TradingMode
+from conftest import messages
+from src.models import Account, LogLevel, TradingMode
 
 
 async def reported_account(client, ports) -> Account:
@@ -42,3 +44,21 @@ async def test_gateway_values_are_read_in_the_base_currency(client, ib, ports, o
     account = await reported_account(client, ports)
 
     assert (account.net_liquidation, account.cash_balance) == (25_000, 10_000)
+
+
+async def test_daily_loss_limit_is_enforced_on_gateway(client, ib, ports, monkeypatch):
+    monkeypatch.setenv("DAILY_LOSS_PERCENT", "5")
+    ib.gateway_account(net_liquidation="10000")
+    await reported_account(client, ports)
+
+    ib.pnlEvent.emit(PnL(account="DU1", dailyPnL=-600))
+
+    assert client.daily_loss_limit_reached()
+
+
+async def test_gateway_values_log_no_error(client, ib, ports, logs):
+    ib.gateway_account()
+
+    await reported_account(client, ports)
+
+    assert messages(logs, LogLevel.ERROR) == []
