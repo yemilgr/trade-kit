@@ -558,12 +558,9 @@ class TradingApp(App):
         sign = "+" if pnl >= 0 else ""
         pnl_style = "bold lime" if pnl >= 0 else "bold red"
         daily_pnl = f"{sign}${pnl:,.2f}"
-        # Percent vs. prior-close (start-of-day) equity, matching IBKR's
-        # "Since prior Close": start equity = current net liq - today's P&L.
-        # The amount alone while net liq is unknown, like REAL(%) without a base.
-        if account.net_liquidation is not None:
-            prior_equity = account.net_liquidation - pnl
-            pct = pnl / prior_equity * 100 if prior_equity else 0.0
+        # The amount alone while net liq is unknown, like REAL(%) without a base
+        pct = account.daily_pnl_percentage()
+        if pct is not None:
             daily_pnl += f" ({sign}{pct:.2f}%)"
         self.query_one("#account_daily_pnl", Static).update(
             Text(daily_pnl, style=pnl_style)
