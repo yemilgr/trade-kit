@@ -536,28 +536,44 @@ class TradingApp(App):
             lines.append(sig.text)
         self.query_one("#signals_content", Static).update(lines)
 
+    @staticmethod
+    def dollars(value: float | None) -> str:
+        """`$12,345` in whole dollars, or -- while IB hasn't sent the value
+        (unknown is never shown as $0)."""
+        return "--" if value is None else f"${value:,.0f}"
+
     def on_account_update(self, account: Account):
-        self.query_one("#account_id", Static).update(account.account_id)
-        self.query_one("#account_cash", Static).update(f"${account.cash_balance:,.0f}")
-        self.query_one("#account_netliq", Static).update(
-            f"${account.net_liquidation:,.0f}"
+        self.query_one("#account_id", Static).update(account.account_id or "--")
+        self.query_one("#account_cash", Static).update(
+            self.dollars(account.cash_balance)
         )
-        self.query_one("#account_bp", Static).update(f"${account.buying_power:,.0f}")
+        self.query_one("#account_netliq", Static).update(
+            self.dollars(account.net_liquidation)
+        )
+        self.query_one("#account_bp", Static).update(
+            self.dollars(account.buying_power)
+        )
 
         pnl = account.daily_pnl
         sign = "+" if pnl >= 0 else ""
         pnl_style = "bold lime" if pnl >= 0 else "bold red"
+        daily_pnl = f"{sign}${pnl:,.2f}"
         # Percent vs. prior-close (start-of-day) equity, matching IBKR's
         # "Since prior Close": start equity = current net liq - today's P&L.
-        prior_equity = account.net_liquidation - pnl
-        pct = pnl / prior_equity * 100 if prior_equity else 0.0
+        # The amount alone while net liq is unknown, like REAL(%) without a base.
+        if account.net_liquidation is not None:
+            prior_equity = account.net_liquidation - pnl
+            pct = pnl / prior_equity * 100 if prior_equity else 0.0
+            daily_pnl += f" ({sign}{pct:.2f}%)"
         self.query_one("#account_daily_pnl", Static).update(
-            Text(f"{sign}${pnl:,.2f} ({sign}{pct:.2f}%)", style=pnl_style)
+            Text(daily_pnl, style=pnl_style)
         )
 
         loss_pct = self.config.daily_loss_percent()
         loss_limit_widget = self.query_one("#account_loss_limit", Static)
-        if loss_pct:
+        if loss_pct and account.net_liquidation is None:
+            loss_limit_widget.update("--")
+        elif loss_pct:
             limit = account.net_liquidation * (loss_pct / 100)
             reached = self.client.daily_loss_limit_reached()
             limit_style = "bold red" if reached else "bold white"
