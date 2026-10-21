@@ -99,15 +99,18 @@ async def test_daily_pnl_shows_no_percentage_while_net_liquidation_is_unknown(ap
         assert cells(app)["account_daily_pnl"] == "+$200.00"
 
 
-# "red" as Textual draws it in a Static
+# "red" and "white" as Textual draws them in a Static
 RED = "#ff0000"
+WHITE = "#ffffff"
 
 
-def loss_limit_color(app) -> str | None:
-    """Foreground color LOSS LIMIT's text is drawn in."""
+def loss_limit_style(app) -> tuple[str | None, bool]:
+    """Foreground color LOSS LIMIT's text is drawn in, and whether it's bold."""
     strip = app.query_one("#account_loss_limit", Static).render_line(0)
     [segment] = [s for s in strip if s.text.strip()]
-    return segment.style.color.name if segment.style and segment.style.color else None
+    style = segment.style
+    color = style.color.name if style and style.color else None
+    return color, bool(style and style.bold)
 
 
 async def test_loss_limit_is_red_dashes_while_it_cant_be_checked(app, monkeypatch):
@@ -117,27 +120,27 @@ async def test_loss_limit_is_red_dashes_while_it_cant_be_checked(app, monkeypatc
         await pilot.pause()
 
         assert cells(app)["account_loss_limit"] == "--"
-        assert loss_limit_color(app) == RED
+        assert loss_limit_style(app) == (RED, True)
 
         # Net liquidation arrives: Opens are allowed again
         show(app, KNOWN)
         await pilot.pause()
 
         assert cells(app)["account_loss_limit"] == "$1,010 (5%)"
-        assert loss_limit_color(app) != RED
+        assert loss_limit_style(app) == (WHITE, True)
 
 
 @pytest.mark.parametrize(
-    "loss_percent, daily_pnl, shown, red",
+    "loss_percent, daily_pnl, shown, color",
     [
-        ("5", -1_500, "$1,010 (5%)", True),  # reached: Opens refused
-        ("5", 200, "$1,010 (5%)", False),
-        (None, -1_500, "OFF", False),
+        ("5", -1_500, "$1,010 (5%)", RED),  # reached: Opens refused
+        ("5", 200, "$1,010 (5%)", WHITE),
+        (None, -1_500, "OFF", None),
     ],
     ids=["reached", "not_reached", "off"],
 )
 async def test_loss_limit_is_red_only_while_it_refuses_opens(
-    app, monkeypatch, loss_percent, daily_pnl, shown, red
+    app, monkeypatch, loss_percent, daily_pnl, shown, color
 ):
     if loss_percent:
         monkeypatch.setenv("DAILY_LOSS_PERCENT", loss_percent)
@@ -147,4 +150,7 @@ async def test_loss_limit_is_red_only_while_it_refuses_opens(
         await pilot.pause()
 
         assert cells(app)["account_loss_limit"] == shown
-        assert (loss_limit_color(app) == RED) is red
+        if color:
+            assert loss_limit_style(app) == (color, True)
+        else:
+            assert loss_limit_style(app)[0] != RED

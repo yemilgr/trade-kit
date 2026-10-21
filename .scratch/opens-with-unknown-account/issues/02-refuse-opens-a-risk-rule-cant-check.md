@@ -35,3 +35,13 @@ This covers every decision in the spec's Implementation Decisions.
 - Tests: seam 1 in the new `tests/test_unknown_account.py` (one file for the whole rule, rather than spread over the prior-art files); `test_missing_net_liquidation_leaves_the_daily_loss_limit_unchecked` replaced by `test_missing_net_liquidation_refuses_opens_while_the_limit_is_set` (through `connect()`, TWS and Gateway) in `tests/test_account.py`. Seam 2 in `tests/test_account_bar.py`, checking the color LOSS LIMIT is drawn in (Textual draws a Static's `red` as `#ff0000`).
 - Departures: none in behavior. `.env.example`'s `DAILY_LOSS_PERCENT` comment is left as is (still true).
 - `uv run pytest`: baseline on `bc92914` was 178 passed, 0 failed; now 211 passed, 0 failed (−1 replaced, +34 new incl. parametrizations).
+
+**2026-10-21, implementer (Claude agent), branch `opens-with-unknown-account-review`.** Code-review fixes on top of `5c1c45a`.
+
+- `IBClient.daily_loss_block()` renamed `daily_loss_refusal()` (GLOSSARY: Opens are "refused"); locals holding its reason are `refusal`, and LOSS LIMIT's bool is `refusing_opens`.
+- The "can't be checked" reason says what is wrong: `net liquidation is unavailable` only while it's unknown or there is no account; at ≤ 0 it names the value (`Daily loss limit can't be checked: net liquidation is -500.00`). `tests/test_unknown_account.py` pins the reason per case.
+- `open_option_position()`: the Budget refusal applies only to an Open sized from the Budget (`quantity is None`); an explicit quantity goes out with cash unknown, as stock Opens do (`test_option_open_with_a_quantity_needs_no_budget`).
+- Option log speaks of an Open, not a BUY: `…; blocking new option open`. The reached-limit check moved to `tests/test_option_orders.py` (`test_daily_loss_limit_reached_refuses_option_opens`); the stock wording is now pinned in `tests/test_open_stock.py::test_daily_loss_limit_blocks_short_opens_too`; `test_a_reached_limit_is_still_reported_as_reached` removed as covered by those two.
+- `tests/test_account_bar.py` asserts bold with the color for LOSS LIMIT (red `--`, reached red, not-reached white). Note: `.metric_value` in `app.tcss` is bold too, so bold alone can't fail from `app.py`; the color can.
+- `CLAUDE.md`: `ORDER_BUDGET_PERCENT` row says option Opens and blank-quantity stock Opens are refused while cash is unknown; Options order flow speaks of refusing the Open, with the Budget check for an Open sized from the Budget (blank quantity).
+- `uv run pytest`: 212 passed, 0 failed (was 211: +1 option explicit-quantity test, +1 moved, −1 removed).

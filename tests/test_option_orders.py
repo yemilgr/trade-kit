@@ -40,3 +40,18 @@ async def test_no_eligible_option_logs_why_each_strike_was_skipped(
         "Skipped B: volume 20 < 500",
         "Skipped C: delta 0.10 < 0.25",
     ]
+
+
+async def test_daily_loss_limit_reached_refuses_option_opens(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("DAILY_LOSS_PERCENT", "2")  # 2% of $100,000 net liq
+    client.daily_pnl = -2_000
+
+    trades = await client.open_option_position([make_opt()], action="BUY")
+
+    assert trades == {}
+    assert ib.placed == []
+    assert messages(logs, LogLevel.WARNING) == [
+        "Daily loss limit reached (day P&L -2000.00); blocking new option open"
+    ]

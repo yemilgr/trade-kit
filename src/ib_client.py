@@ -575,11 +575,11 @@ class IBClient:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return {}
 
-        blocked = self.daily_loss_block()
-        if blocked:
+        refusal = self.daily_loss_refusal()
+        if refusal:
             self._log(
                 LogLevel.WARNING,
-                f"{blocked}; blocking new {direction.value} open on {symbol}",
+                f"{refusal}; blocking new {direction.value} open on {symbol}",
             )
             return {}
 
@@ -668,13 +668,13 @@ class IBClient:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return {}
 
-        blocked = self.daily_loss_block() if action.upper() == "BUY" else None
-        if blocked:
-            self._log(LogLevel.WARNING, f"{blocked}; blocking new BUY orders")
+        refusal = self.daily_loss_refusal() if action.upper() == "BUY" else None
+        if refusal:
+            self._log(LogLevel.WARNING, f"{refusal}; blocking new option open")
             return {}
 
         budget = self.budget()
-        if budget is None and self.config.budget_percent():
+        if quantity is None and budget is None and self.config.budget_percent():
             # Never 1 contract that may cost more than the Budget allows
             self._log(
                 LogLevel.WARNING,
@@ -1409,13 +1409,13 @@ class IBClient:
 
         Compares IB's streamed daily P&L (realized + unrealized) against
         daily_loss_limit(). False when there is no limit (the percent is unset
-        or net-liq is unavailable); Opens check daily_loss_block(), which also
+        or net-liq is unavailable); Opens check daily_loss_refusal(), which also
         refuses them while the limit can't be computed.
         """
         limit = self.daily_loss_limit()
         return limit is not None and self.daily_pnl <= -limit
 
-    def daily_loss_block(self) -> Optional[str]:
+    def daily_loss_refusal(self) -> Optional[str]:
         """Why the Daily Loss Limit refuses Opens, or None while it allows them.
 
         A limit that can't be checked (DAILY_LOSS_PERCENT set, but net
@@ -1424,7 +1424,13 @@ class IBClient:
         if not self.config.daily_loss_percent():
             return None
         if self.daily_loss_limit() is None:
-            return "Daily loss limit can't be checked: net liquidation is unavailable"
+            net_liquidation = self.account.net_liquidation if self.account else None
+            why = (
+                "net liquidation is unavailable"
+                if net_liquidation is None
+                else f"net liquidation is {net_liquidation:.2f}"
+            )
+            return f"Daily loss limit can't be checked: {why}"
         if self.daily_loss_limit_reached():
             return f"Daily loss limit reached (day P&L {self.daily_pnl:.2f})"
         return None

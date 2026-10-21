@@ -127,7 +127,10 @@ async def test_daily_loss_limit_blocks_short_opens_too(client, ib, logs, monkeyp
     await client.open_equity_position("TSLA", Direction.LONG, quantity=1)
 
     assert ib.placed == []
-    assert len(messages(logs, LogLevel.WARNING)) == 2
+    assert messages(logs, LogLevel.WARNING) == [
+        "Daily loss limit reached (day P&L -2000.00); blocking new SHORT open on TSLA",
+        "Daily loss limit reached (day P&L -2000.00); blocking new LONG open on TSLA",
+    ]
 
 
 async def test_open_against_an_opposite_position_is_blocked(client, ib, logs):

@@ -578,8 +578,8 @@ class TradingApp(App):
             # refused until it can be checked
             loss_limit_widget.update(Text("--", style="bold red"))
         else:
-            blocked = self.client.daily_loss_block() is not None
-            limit_style = "bold red" if blocked else "bold white"
+            refusing_opens = self.client.daily_loss_refusal() is not None
+            limit_style = "bold red" if refusing_opens else "bold white"
             loss_limit_widget.update(
                 Text(f"${loss_limit:,.0f} ({loss_pct}%)", style=limit_style)
             )
