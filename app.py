@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 from datetime import datetime
+from rich.align import Align
+from rich.console import RenderableType
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical, ScrollableContainer
@@ -585,8 +587,14 @@ class TradingApp(App):
         self._positions = positions
         table = self.query_one("#positions_table", DataTable)
         # Rows are keyed by con_id and kept in self._positions order, which
-        # action_close_position relies on
-        rows = {str(pos.con_id): self.position_cells(pos) for pos in positions}
+        # action_close_position relies on. Three-line rows with the text
+        # centered: a blank line above and below each position
+        rows = {
+            str(pos.con_id): [
+                Align(cell, vertical="middle") for cell in self.position_cells(pos)
+            ]
+            for pos in positions
+        }
         if list(rows) == [row.key.value for row in table.ordered_rows]:
             # Same positions in the same order (a live P&L tick): updating in
             # place leaves the cursor and the scroll alone
@@ -594,8 +602,7 @@ class TradingApp(App):
                 for column, cell in zip(table.ordered_columns, cells):
                     table.update_cell(key, column.key, cell, update_width=True)
         else:
-            # Two-line rows: a blank line between positions
-            self.rebuild_keeping_selection(table, rows, height=2)
+            self.rebuild_keeping_selection(table, rows, height=3)
 
     @staticmethod
     def pnl_color(pnl: float) -> str:
@@ -637,7 +644,7 @@ class TradingApp(App):
 
     @staticmethod
     def rebuild_keeping_selection(
-        table: DataTable, rows: dict[str, list[Text]], height: int = 1
+        table: DataTable, rows: dict[str, list[RenderableType]], height: int = 1
     ):
         """Replace the table's rows, keeping the selected row and the scroll.
 

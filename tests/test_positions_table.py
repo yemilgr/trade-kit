@@ -40,23 +40,33 @@ def table(app) -> DataTable:
     return app.query_one("#positions_table", DataTable)
 
 
+def cell(app, row, column) -> str:
+    """A cell's text, inside the Align that centers it in its row."""
+    return str(table(app).get_row_at(row)[column].renderable)
+
+
 def unreal(app, row) -> str:
-    return str(table(app).get_row_at(row)[5])
+    return cell(app, row, 5)
 
 
 def real(app, row) -> str:
-    return str(table(app).get_row_at(row)[6])
+    return cell(app, row, 6)
 
 
 def selected_symbol(app) -> str:
-    return str(table(app).get_row_at(table(app).cursor_row)[0])
+    return cell(app, table(app).cursor_row, 0)
+
+
+def text_line(app, row) -> int:
+    """The line a row's text is drawn on: the middle of the row."""
+    rows = table(app).ordered_rows
+    # line 0 is the header; each row above takes its height in lines
+    return 1 + sum(r.height for r in rows[:row]) + rows[row].height // 2
 
 
 def rendered_cells(app, row) -> list:
     """Styled segments of a row's text line as drawn on screen, one per cell."""
-    # line 0 is the header; each row above takes its height in lines
-    line = 1 + sum(r.height for r in table(app).ordered_rows[:row])
-    strip = table(app).render_line(line)
+    strip = table(app).render_line(text_line(app, row))
     return [s for s in strip if s.text.strip()]
 
 
@@ -355,12 +365,15 @@ async def test_scroll_stays_put_with_the_selection_out_of_view(app):
         assert (table(app).cursor_row, table(app).scroll_y) == (3, 30)
 
 
-async def test_rows_take_two_lines_with_a_blank_line_between_positions(app):
+async def test_rows_take_three_lines_with_the_text_centered(app):
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update([position("AAPL", 1, 50.0), position("MSFT", 2, 50.0)])
         await pilot.pause()
-        assert [row.height for row in table(app).ordered_rows] == [2, 2]
-        assert table(app).render_line(2).text.strip() == ""  # under AAPL
+        assert [row.height for row in table(app).ordered_rows] == [3, 3]
+        lines = [table(app).render_line(y).text.strip() for y in (1, 2, 3)]
+        assert lines[0] == lines[2] == ""  # above and below AAPL
+        assert lines[1].startswith("AAPL")
         app.on_positions_update([position("AAPL", 1, 60.0), position("MSFT", 2, 60.0)])
         await pilot.pause()  # a live tick updates in place: rows keep their height
-        assert [row.height for row in table(app).ordered_rows] == [2, 2]
+        assert [row.height for row in table(app).ordered_rows] == [3, 3]
+        assert "+60.00" in table(app).render_line(2).text

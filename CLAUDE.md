@@ -106,7 +106,7 @@ account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | LOSS LIMIT | DAIL
                      (a value IB didn't send shows --; one WARNING per connection names it)
 main_container
   left_col
-    positions_panel  ← DataTable (row cursor; two lines per row; x/Enter closes, h/space closes half;
+    positions_panel  ← DataTable (row cursor; three lines per row, text centered; x/Enter closes, h/space closes half;
                        UNREAL(%) / REAL(%) cells like +150.00 [+30%], the only colored cells, each by its own sign;
                        REAL(%) shows -- with nothing realized today, the amount alone if closed qty unknown)
     orders_panel     ← DataTable (append-only order activity log)
