@@ -93,7 +93,7 @@ async def test_trade_message_becomes_signal_shown_and_notified(logs):
     assert (signal.chat_title, signal.sender_name) == ("VIP", "juan")
     assert feed.signals == [signal]
     assert notifier.notified == [signal]
-    assert any("SIGNAL OPEN options" in m for m in messages(logs, LogLevel.INFO))
+    assert messages(logs, LogLevel.INFO) == []  # the Signals panel shows it
 
 
 async def test_other_is_logged_at_debug_only(logs):

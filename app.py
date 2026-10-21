@@ -594,17 +594,18 @@ class TradingApp(App):
                 for column, cell in zip(table.ordered_columns, cells):
                     table.update_cell(key, column.key, cell, update_width=True)
         else:
-            self.rebuild_keeping_selection(table, rows)
+            # Two-line rows: a blank line between positions
+            self.rebuild_keeping_selection(table, rows, height=2)
 
     @staticmethod
     def pnl_color(pnl: float) -> str:
-        # lime as hex: DataTable cells are styled by Rich, which doesn't know
-        # CSS color names and would silently drop "lime"
+        # Rich color names: DataTable cells are styled by Rich, which doesn't
+        # know CSS names like "lime" and would silently drop them
         return "green" if pnl > 0 else "red" if pnl < 0 else ""
 
     @staticmethod
     def pnl_cell(pnl: float, percentage: float | None) -> Text:
-        """`+150.00 [+30.00%]`, bold and colored by the sign of its own
+        """`+150.00 [+30%]`, bold and colored by the sign of its own
         amount; the amount alone when there is no percentage."""
         sign = "+" if pnl > 0 else ""
         text = f"{sign}{pnl:,.2f}"
@@ -614,8 +615,7 @@ class TradingApp(App):
 
     @staticmethod
     def position_cells(pos: Position) -> list[Text]:
-        # The descriptive cells tell whether the trade as a whole is winning
-        color = TradingApp.pnl_color(pos.total_pnl)
+        # Only the P&L cells are colored; the descriptive ones stay plain
         values = (
             pos.localSymbol or pos.symbol,
             f"{pos.quantity:,.0f}",
@@ -636,7 +636,9 @@ class TradingApp(App):
         ]
 
     @staticmethod
-    def rebuild_keeping_selection(table: DataTable, rows: dict[str, list[Text]]):
+    def rebuild_keeping_selection(
+        table: DataTable, rows: dict[str, list[Text]], height: int = 1
+    ):
         """Replace the table's rows, keeping the selected row and the scroll.
 
         clear() sends the cursor and the scroll back to the top. The cursor
@@ -651,7 +653,7 @@ class TradingApp(App):
             selected_key = table.coordinate_to_cell_key(cursor).row_key
         table.clear()
         for key, cells in rows.items():
-            table.add_row(*cells, key=key)
+            table.add_row(*cells, key=key, height=height)
         if selected_key is not None and selected_key in table.rows:
             table.move_cursor(row=table.get_row_index(selected_key), scroll=False)
         else:

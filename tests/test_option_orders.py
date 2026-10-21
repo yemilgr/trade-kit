@@ -38,5 +38,5 @@ async def test_no_eligible_option_logs_why_each_strike_was_skipped(
     assert skipped == [
         "Skipped A: volume 10 < 500",
         "Skipped B: volume 20 < 500",
-        "Skipped C: delta 0.10 < 0.30",
+        "Skipped C: delta 0.10 < 0.25",
     ]

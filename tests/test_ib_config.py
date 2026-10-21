@@ -38,7 +38,7 @@ def test_inconsistent_deltas_fall_back_to_the_defaults_together(
     monkeypatch.setenv("OPT_MIN_DELTA", min_delta)
     monkeypatch.setenv("OPT_TARGET_DELTA", target_delta)
 
-    assert option_thresholds(config) == (500, 0.30, 0.40)
+    assert option_thresholds(config) == (500, 0.25, 0.40)
 
 
 def test_an_unparsable_value_keeps_only_its_own_default(config, monkeypatch):

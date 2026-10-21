@@ -25,7 +25,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `IB_HOST` | `127.0.0.1` | TWS/Gateway host |
 | `IB_CLIENT_ID` | `1` | IB client ID. `0` lets trade-kit shrink/cancel SL/TP placed by hand in TWS (also check TWS → API → Settings → "Use negative numbers to bind automatic orders"; only one connection may use 0). With any other ID, `x`/`h` refuse while such orders rest on the position |
 | `LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR |
-| `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices at the ask (long) / bid (short) |
+| `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices options at the bid/ask midpoint (which also sizes them from the budget) and stocks at the ask (long) / bid (short) |
 | `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
 | `ORDER_TP_PERCENT` | *(unset)* | Take profit % |
 | `ORDER_BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank |
@@ -33,7 +33,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `OPT_NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
 | `OPT_ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
 | `OPT_MIN_VOLUME` | `500` | Minimum contract volume for option selection (~1000 for index 0DTE) |
-| `OPT_MIN_DELTA` | `0.30` | Minimum \|delta\| for option selection; scores 0 on the delta component |
+| `OPT_MIN_DELTA` | `0.25` | Minimum \|delta\| for option selection; scores 0 on the delta component |
 | `OPT_TARGET_DELTA` | `0.40` | \|delta\| that scores best. Both deltas fall back to defaults unless `0 < OPT_MIN_DELTA < OPT_TARGET_DELTA < 1` |
 | `TG_API_ID` / `TG_API_HASH` | *(unset)* | Telegram API credentials. Unset = Signals panel DISABLED |
 | `TG_CHATS` | *(unset)* | Comma-separated Watched Chat IDs/usernames. Empty = DISABLED (never listens to all chats) |
@@ -60,7 +60,7 @@ Real environment variables always override the file. The activity log shows whic
 - **`src/models.py`** — Pure dataclasses and enums: `Account`, `Position`, `Quote`, `Order`, `Opt`, `LogMessage`, `Signal`, `Direction`, `OrderSide`, `OrderType`, `LogLevel`, `OptRight`, `SignalAction`, `SignalFeedStatus`, `TradingMode`. No side effects. `Position` feeds the two P&L columns: `unrealized_pnl_percentage()` measures Unrealized P&L against what the held part cost (`avg_cost × |quantity|`), `realized_pnl_percentage()` measures today's Realized P&L against what the part closed today cost, worked back from today's closing fills (`closed_value − d × (closed_commission + realized_pnl)`, `d` = +1 Long / −1 Short; not `avg_cost`, which IB resets on a same-day re-entry); None with no closing fills or a cost ≤ 0. Both are signed like the P&L, Long or Short.
 - **`src/ib_config.py`** — `IBConfig` dataclass (`host`, `client_id`) loaded via `IBConfig.from_env()`. Trade settings (`sl_percent`, `tp_percent`, `budget_percent`, `log_level`) are classmethods; `order_type()`, `number_of_strikes()` and `opt_criteria()` are instance methods. Unset or unparsable numbers read as their default (`None` for the percents).
 - **`src/ib_client.py`** — `IBClient` wraps `ib_async.IB`. All IB API calls go through here. Set the five callback attributes (`on_log`, `on_account_update`, `on_positions_update`, `on_quote_update`, `on_order_update`) before calling `connect()`. `update_positions()` (run on every portfolio update, which IB sends after each fill) and `_on_pnl_single()` (so a tick ahead of that update matches the new fills) set `Position.closed_value` / `closed_commission` from `ib.fills()`: today's (local date) closing-side fills on the position's `con_id` (SLD for a Long, BOT for a Short), price × shares × the contract's multiplier, an unreported commission counting as 0; ib_async fetches the day's executions on connect, so `r` keeps them.
-- **`src/opt_utils.py`** — Pure option selection, configured by a frozen `OptCriteria` (built from `.env` by `IBConfig.opt_criteria()`). `reject_reason(op, budget, criteria)` applies the filters and names the first one failed (`quote`, `volume`, `spread`, `oi`, `delta`, `budget`): no bid/ask, volume < 500, spread > 10% *and* > $0.05, OI < 0 (off: 0DTE OI lags), \|delta\| < 0.30, ask × 100 > budget. `rank_opts()` scores the survivors (best first, ties keep chain order) and `best_opt()` returns the top one. Score = greeks 50% (0.75 · delta peaking at `target_delta` and reaching 0 at the floor, 0.25 · gamma / max gamma) + volume 15% (log scale from the volume floor to the busiest strike) + spread 15% (1 − spread% / 10%) + IV 20% (lowest IV / IV; IV ≤ 0 is treated as missing and gets the mean). `num()` sanitizes NaN/None ticker values.
+- **`src/opt_utils.py`** — Pure option selection, configured by a frozen `OptCriteria` (built from `.env` by `IBConfig.opt_criteria()`). `reject_reason(op, budget, criteria)` applies the filters and names the first one failed (`quote`, `volume`, `spread`, `oi`, `delta`, `budget`): no bid/ask, volume < 500, spread > 10% *and* > $0.05, OI < 0 (off: 0DTE OI lags), \|delta\| < 0.25, ask × 100 > budget. `rank_opts()` scores the survivors (best first, ties keep chain order) and `best_opt()` returns the top one. Score = greeks 50% (0.75 · delta peaking at `target_delta` and reaching 0 at the floor, 0.25 · gamma / max gamma) + volume 15% (log scale from the volume floor to the busiest strike) + spread 15% (1 − spread% / 10%) + IV 20% (lowest IV / IV; IV ≤ 0 is treated as missing and gets the mean). `num()` sanitizes NaN/None ticker values.
 - **`src/telegram_config.py`** — `TelegramConfig.from_env()`; `missing()` returns why the Signal feed can't run (credentials, TypeSafe key, empty `TG_CHATS`) or None.
 - **`src/telegram_feed.py`** — `TelegramFeed` wraps Telethon (user account). Set `on_log`, `on_signal`, `on_status` before `start()`; `start()` never raises and ends in a `SignalFeedStatus`. `handle_message()` is the test seam (filters empty / >100-char texts, classifies, reports, notifies). Telethon's own warnings are routed to `on_log` so they don't write to stderr under the TUI. `use_lazy_tasks()` resets the loop's task factory: Textual's `App.run_async()` installs `asyncio.eager_task_factory`, under which Telethon's `connect()` hangs forever and anyio (TypeSafe SDK → httpx2) fails every classification with a cancel-scope `RuntimeError`. Don't wrap the factory instead: anyio only bypasses the stock eager factory, which it detects by identity. `run_test()` never installs that factory, so only the `*_on_textual_loop` unit tests in `tests/test_telegram_feed.py` guard this. Also `login()` / `list_chats()` for the CLI flags.
 - **`src/signal_classifier.py`** — `SignalClassifier.classify()` asks Jev for action (open / partial / close / other) and instrument (options / shares); below `TRADE_ACTION_THRESHOLD` counts as other. Raises `ClassificationError` on API failure.
@@ -82,7 +82,7 @@ IB only lets an API client modify or cancel its own orders, plus manual TWS orde
 
 ### Signal flow
 
-Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy). `on_mount` → `start_signal_feed()` (`@work(group="telegram")`, so it doesn't cancel the IB workers) → `TelegramFeed.start()`. Each new Watched Chat message → `handle_message()` → `Signal` → `TradingApp.on_signal()` (Signals panel, newest first, last 200) + activity log (INFO; `other` at DEBUG) + desktop toast. Signals are information only: they never place or prefill orders. Telethon reconnects on its own; `r` reconnects IB only.
+Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy). `on_mount` → `start_signal_feed()` (`@work(group="telegram")`, so it doesn't cancel the IB workers) → `TelegramFeed.start()`. Each new Watched Chat message → `handle_message()` → `Signal` → `TradingApp.on_signal()` (Signals panel, newest first, last 200) + desktop toast; Signals stay out of the activity log, `other` is logged at DEBUG. Signals are information only: they never place or prefill orders. Telethon reconnects on its own; `r` reconnects IB only.
 
 ### Connection
 
@@ -106,8 +106,8 @@ account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | LOSS LIMIT | DAIL
                      (a value IB didn't send shows --; one WARNING per connection names it)
 main_container
   left_col
-    positions_panel  ← DataTable (row cursor; x/Enter closes, h closes half; rows green/red by Total P&L;
-                       UNREAL(%) / REAL(%) cells like +150.00 [+30.00%], each colored by its own sign;
+    positions_panel  ← DataTable (row cursor; two lines per row; x/Enter closes, h/space closes half;
+                       UNREAL(%) / REAL(%) cells like +150.00 [+30%], the only colored cells, each by its own sign;
                        REAL(%) shows -- with nothing realized today, the amount alone if closed qty unknown)
     orders_panel     ← DataTable (append-only order activity log)
   right_col
@@ -127,7 +127,7 @@ Footer             ← key binding hints
 | `l` | Open long stock (opens modal; blank quantity = sized from budget) |
 | `s` | Open short stock (opens modal; blank quantity = sized from budget) |
 | `x` / `Enter` | Close selected position (cancels its SL/TP first; refuses while SL/TP placed outside trade-kit rest on it) |
-| `h` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
+| `h` / `space` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
 | `m` | Maximize the positions table (orders, log and signals hide; status and account bars stay); `m` again or `Escape` restores |
 | `r` | Reconnect to IB |
 | `ctrl+c` | Clear activity log |

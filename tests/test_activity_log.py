@@ -51,7 +51,7 @@ async def test_clear_scrolls_back_to_top(app):
         scroll.scroll_end(animate=False)
         await pilot.pause()
         assert scroll.scroll_y > 0
-        await pilot.press("l")
+        await pilot.press("ctrl+c")
         await pilot.pause()
         assert shown(app) == []
         assert scroll.scroll_y == 0

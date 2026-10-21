@@ -1,12 +1,12 @@
-"""Positions table: P&L split into UNREAL(%) and REAL(%), rows colored by P&L,
-selection kept across live updates."""
+"""Positions table: P&L split into UNREAL(%) and REAL(%), P&L cells colored by
+their own sign, selection kept across live updates."""
 
 import pytest
 from textual.widgets import DataTable
 
 from src.models import Position
 
-GREEN = "#00ff00"
+GREEN = "green"
 RED = "red"
 # Wide enough that the table shows every column without scrolling
 SIZE = (200, 50)
@@ -53,8 +53,10 @@ def selected_symbol(app) -> str:
 
 
 def rendered_cells(app, row) -> list:
-    """Styled segments of a row as drawn on screen, one per cell."""
-    strip = table(app).render_line(row + 1)  # line 0 is the header
+    """Styled segments of a row's text line as drawn on screen, one per cell."""
+    # line 0 is the header; each row above takes its height in lines
+    line = 1 + sum(r.height for r in table(app).ordered_rows[:row])
+    strip = table(app).render_line(line)
     return [s for s in strip if s.text.strip()]
 
 
@@ -86,7 +88,7 @@ async def test_unrealized_column_leaves_out_what_a_close_half_realized(app):
             [position("AAPL", 1, 150.0, quantity=5, realized=150.0)]
         )
         await pilot.pause()
-        assert unreal(app, 0) == "+150.00 [+30.00%]"
+        assert unreal(app, 0) == "+150.00 [+30%]"
 
 
 async def test_realized_column_measures_the_close_half_against_what_the_closed_part_cost(
@@ -104,16 +106,16 @@ async def test_realized_column_measures_the_close_half_against_what_the_closed_p
             ]
         )
         await pilot.pause()
-        assert real(app, 0) == "+150.00 [+30.00%]"
+        assert real(app, 0) == "+150.00 [+30%]"
 
 
 # 5 of 10 @ 100 closed: what the closed part cost is 500 in every case
 @pytest.mark.parametrize(
     "quantity, realized, closed_value, shown",
     [
-        (5, -50.0, 450.0, "-50.00 [-10.00%]"),  # Long closed @ 90
-        (-5, 150.0, 350.0, "+150.00 [+30.00%]"),  # Short closed @ 70
-        (-5, -50.0, 550.0, "-50.00 [-10.00%]"),  # Short closed @ 110
+        (5, -50.0, 450.0, "-50.00 [-10%]"),  # Long closed @ 90
+        (-5, 150.0, 350.0, "+150.00 [+30%]"),  # Short closed @ 70
+        (-5, -50.0, 550.0, "-50.00 [-10%]"),  # Short closed @ 110
     ],
 )
 async def test_realized_percentage_is_signed_like_the_pnl(
@@ -146,8 +148,8 @@ async def test_option_pnl_percentages_are_measured_per_contract(app):
         )
         await pilot.pause()
         assert (unreal(app, 0), real(app, 0)) == (
-            "+100.00 [+20.00%]",
-            "+100.00 [+20.00%]",
+            "+100.00 [+20%]",
+            "+100.00 [+20%]",
         )
 
 
@@ -185,9 +187,9 @@ async def test_realized_column_shows_dashes_when_nothing_was_realized_today(app)
 @pytest.mark.parametrize(
     "quantity, pnl, shown",
     [
-        (10, 50.0, "+50.00 [+5.00%]"),  # winning Long
-        (-10, 50.0, "+50.00 [+5.00%]"),  # winning Short
-        (-10, -50.0, "-50.00 [-5.00%]"),  # losing Short
+        (10, 50.0, "+50.00 [+5%]"),  # winning Long
+        (-10, 50.0, "+50.00 [+5%]"),  # winning Short
+        (-10, -50.0, "-50.00 [-5%]"),  # losing Short
     ],
 )
 async def test_unrealized_percentage_is_signed_like_the_pnl(app, quantity, pnl, shown):
@@ -198,8 +200,8 @@ async def test_unrealized_percentage_is_signed_like_the_pnl(app, quantity, pnl, 
 
 
 async def test_each_pnl_cell_is_colored_by_its_own_sign(app):
-    # The half closed at a gain, the half kept now losing: Total P&L is
-    # +100. Row 1, as the cursor row draws every cell bold
+    # The half closed at a gain, the half kept now losing. Row 1, as the
+    # cursor row draws every cell bold
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
             [
@@ -211,11 +213,11 @@ async def test_each_pnl_cell_is_colored_by_its_own_sign(app):
             ]
         )
         await pilot.pause()
-        assert colors(app, 1) == [GREEN] * 5 + [RED, GREEN]
+        assert colors(app, 1)[5:] == [RED, GREEN]
         assert bold(app, 1) == [False] * 5 + [True, True]
 
 
-async def test_a_pnl_cell_at_zero_is_uncolored_while_the_row_follows_total_pnl(app):
+async def test_a_pnl_cell_at_zero_is_uncolored(app):
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
             [
@@ -227,7 +229,6 @@ async def test_a_pnl_cell_at_zero_is_uncolored_while_the_row_follows_total_pnl(a
         )
         await pilot.pause()
         row = colors(app, 0)
-        assert row[:5] == [RED] * 5
         assert row[5] not in (GREEN, RED)
         assert row[6] == RED
 
@@ -238,19 +239,19 @@ async def test_selected_row_keeps_its_pnl_color(app):
         await pilot.pause()
         assert table(app).cursor_row == 0
         row = colors(app, 0)
-        assert row[:6] == [RED] * 6
+        assert row[5] == RED
         assert real(app, 0) == "--" and row[6] not in (GREEN, RED)
 
 
-async def test_winning_row_is_green_and_losing_row_is_red(app):
+async def test_only_the_pnl_cells_are_green_or_red(app):
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update(
             [position("AAPL", 1, 50.0), position("MSFT", 2, -50.0)]
         )
         await pilot.pause()
         winning, losing = colors(app, 0), colors(app, 1)
-        assert winning[:6] == [GREEN] * 6
-        assert losing[:6] == [RED] * 6
+        assert (winning[5], losing[5]) == (GREEN, RED)
+        assert not {GREEN, RED} & set(winning[:5] + losing[:5])
         assert [real(app, 0), real(app, 1)] == ["--", "--"]
         assert not {winning[6], losing[6]} & {GREEN, RED}
 
@@ -260,18 +261,18 @@ async def test_break_even_row_is_uncolored_and_unsigned(app):
         app.on_positions_update([position("AAPL", 1, 0.0)])
         await pilot.pause()
         assert not {GREEN, RED} & set(colors(app, 0))
-        assert (unreal(app, 0), real(app, 0)) == ("0.00 [0.00%]", "--")
+        assert (unreal(app, 0), real(app, 0)) == ("0.00 [0%]", "--")
 
 
-async def test_row_turns_red_when_its_position_starts_losing(app):
+async def test_pnl_cell_turns_red_when_its_position_starts_losing(app):
     async with app.run_test(size=SIZE) as pilot:
         app.on_positions_update([position("AAPL", 1, 50.0)])
         await pilot.pause()
         app.on_positions_update([position("AAPL", 1, -50.0)])
         await pilot.pause()
         row = colors(app, 0)
-        assert row[:6] == [RED] * 6
-        assert (unreal(app, 0), real(app, 0)) == ("-50.00 [-5.00%]", "--")
+        assert row[5] == RED
+        assert (unreal(app, 0), real(app, 0)) == ("-50.00 [-5%]", "--")
         assert row[6] not in (GREEN, RED)
 
 async def test_selection_survives_a_positions_update(app):
@@ -352,3 +353,14 @@ async def test_scroll_stays_put_with_the_selection_out_of_view(app):
         app.on_positions_update([position(f"S{i}", i, 60.0) for i in range(60)])
         await pilot.pause()
         assert (table(app).cursor_row, table(app).scroll_y) == (3, 30)
+
+
+async def test_rows_take_two_lines_with_a_blank_line_between_positions(app):
+    async with app.run_test(size=SIZE) as pilot:
+        app.on_positions_update([position("AAPL", 1, 50.0), position("MSFT", 2, 50.0)])
+        await pilot.pause()
+        assert [row.height for row in table(app).ordered_rows] == [2, 2]
+        assert table(app).render_line(2).text.strip() == ""  # under AAPL
+        app.on_positions_update([position("AAPL", 1, 60.0), position("MSFT", 2, 60.0)])
+        await pilot.pause()  # a live tick updates in place: rows keep their height
+        assert [row.height for row in table(app).ordered_rows] == [2, 2]
