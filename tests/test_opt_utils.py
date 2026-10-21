@@ -29,8 +29,8 @@ def scores_by_symbol(*options) -> dict[str, float]:
         (dict(volume=499), "volume"),
         (dict(volume=math.nan), "volume"),
         (dict(bid=1.00, ask=1.20), "spread"),  # 18% and $0.20 wide
-        (dict(delta=0.29), "delta"),
-        (dict(delta=-0.29, right="P"), "delta"),
+        (dict(delta=0.24), "delta"),
+        (dict(delta=-0.24, right="P"), "delta"),
         (dict(delta=math.nan), "delta"),
     ],
 )
