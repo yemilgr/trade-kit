@@ -1,6 +1,6 @@
 # Realized P&L column in the positions table
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

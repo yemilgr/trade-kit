@@ -1,6 +1,6 @@
 # Account bar on IB Gateway
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
