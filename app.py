@@ -574,11 +574,12 @@ class TradingApp(App):
         if not loss_pct:
             loss_limit_widget.update(Text("OFF", style="dim"))
         elif loss_limit is None:
-            # Never a limit computed from an unknown net liq
-            loss_limit_widget.update("--")
+            # Never a limit computed from an unknown net liq; red as Opens are
+            # refused until it can be checked
+            loss_limit_widget.update(Text("--", style="bold red"))
         else:
-            reached = self.client.daily_loss_limit_reached()
-            limit_style = "bold red" if reached else "bold white"
+            blocked = self.client.daily_loss_block() is not None
+            limit_style = "bold red" if blocked else "bold white"
             loss_limit_widget.update(
                 Text(f"${loss_limit:,.0f} ({loss_pct}%)", style=limit_style)
             )
@@ -711,7 +712,6 @@ class TradingApp(App):
         )
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = self.client.budget()
             chain = await self.client.get_opt_chain(
                 symbol,
                 right="C",
@@ -720,7 +720,7 @@ class TradingApp(App):
                 allow_0dte=self.config.allow_0dte(),
             )
             await self.client.open_option_position(
-                option_chain=chain, action="BUY", order_type=order_type, budget=budget
+                option_chain=chain, action="BUY", order_type=order_type
             )
 
     @work(exclusive=True)
@@ -728,7 +728,6 @@ class TradingApp(App):
         confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen("PUT"))
         if confirmed and symbol:
             order_type = self.config.order_type()
-            budget = self.client.budget()
             chain = await self.client.get_opt_chain(
                 symbol,
                 right="P",
@@ -737,7 +736,7 @@ class TradingApp(App):
                 allow_0dte=self.config.allow_0dte(),
             )
             await self.client.open_option_position(
-                option_chain=chain, action="BUY", order_type=order_type, budget=budget
+                option_chain=chain, action="BUY", order_type=order_type
             )
 
     def action_open_long(self):

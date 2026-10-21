@@ -97,3 +97,54 @@ async def test_daily_pnl_shows_no_percentage_while_net_liquidation_is_unknown(ap
         show(app, dataclasses.replace(KNOWN, net_liquidation=None))
 
         assert cells(app)["account_daily_pnl"] == "+$200.00"
+
+
+# "red" as Textual draws it in a Static
+RED = "#ff0000"
+
+
+def loss_limit_color(app) -> str | None:
+    """Foreground color LOSS LIMIT's text is drawn in."""
+    strip = app.query_one("#account_loss_limit", Static).render_line(0)
+    [segment] = [s for s in strip if s.text.strip()]
+    return segment.style.color.name if segment.style and segment.style.color else None
+
+
+async def test_loss_limit_is_red_dashes_while_it_cant_be_checked(app, monkeypatch):
+    monkeypatch.setenv("DAILY_LOSS_PERCENT", "5")
+    async with app.run_test() as pilot:
+        show(app, dataclasses.replace(KNOWN, net_liquidation=None))
+        await pilot.pause()
+
+        assert cells(app)["account_loss_limit"] == "--"
+        assert loss_limit_color(app) == RED
+
+        # Net liquidation arrives: Opens are allowed again
+        show(app, KNOWN)
+        await pilot.pause()
+
+        assert cells(app)["account_loss_limit"] == "$1,010 (5%)"
+        assert loss_limit_color(app) != RED
+
+
+@pytest.mark.parametrize(
+    "loss_percent, daily_pnl, shown, red",
+    [
+        ("5", -1_500, "$1,010 (5%)", True),  # reached: Opens refused
+        ("5", 200, "$1,010 (5%)", False),
+        (None, -1_500, "OFF", False),
+    ],
+    ids=["reached", "not_reached", "off"],
+)
+async def test_loss_limit_is_red_only_while_it_refuses_opens(
+    app, monkeypatch, loss_percent, daily_pnl, shown, red
+):
+    if loss_percent:
+        monkeypatch.setenv("DAILY_LOSS_PERCENT", loss_percent)
+    async with app.run_test() as pilot:
+        app.client.daily_pnl = daily_pnl
+        show(app, dataclasses.replace(KNOWN, daily_pnl=daily_pnl))
+        await pilot.pause()
+
+        assert cells(app)["account_loss_limit"] == shown
+        assert (loss_limit_color(app) == RED) is red

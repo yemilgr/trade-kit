@@ -28,8 +28,8 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices options at the bid/ask midpoint (which also sizes them from the budget) and stocks at the ask (long) / bid (short) |
 | `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
 | `ORDER_TP_PERCENT` | *(unset)* | Take profit % |
-| `ORDER_BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank |
-| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Not enforced while net liquidation is unknown (IB didn't send it). Unset = disabled |
+| `ORDER_BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank. While cash is unknown, option opens are refused (unset: they buy 1 contract) |
+| `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Opens are also refused while net liquidation is unknown (IB didn't send it) or ≤ 0; LOSS LIMIT then shows a red `--`. Unset = disabled |
 | `OPT_NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |
 | `OPT_ALLOW_0DTE` | `true` | Allow same-day (0DTE) options; `false` skips today's expiration and uses the next available one |
 | `OPT_MIN_VOLUME` | `500` | Minimum contract volume for option selection (~1000 for index 0DTE) |
@@ -70,7 +70,7 @@ Real environment variables always override the file. The activity log shows whic
 
 ### Stock order flow
 
-`action_open_long/short` → `ConfirmStockOrderScreen` (symbol, optional quantity) → `IBClient.open_equity_position()`: refuses when the daily loss limit is reached or an opposite-direction position exists in the symbol; entry price is ask (long) / bid (short), falling back to last; blank quantity = `floor(budget() / entry)`; then `_place_bracket()` (shared with options) places the open + SL/TP legs, transmitting only the last leg.
+`action_open_long/short` → `ConfirmStockOrderScreen` (symbol, optional quantity) → `IBClient.open_equity_position()`: refuses when the daily loss limit is reached or can't be checked (`daily_loss_block()`), or when an opposite-direction position exists in the symbol; entry price is ask (long) / bid (short), falling back to last; blank quantity = `floor(budget() / entry)`; then `_place_bracket()` (shared with options) places the open + SL/TP legs, transmitting only the last leg.
 
 ### Close Half flow
 
@@ -96,7 +96,7 @@ Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy
 
 ### Options order flow
 
-`action_order_call/put` → `get_opt_chain()` (fetches chain, selects expiration — nearest, or next-after-today when `allow_0dte=False` — filters by moneyness, requests greeks via `genericTickList="100,101,106"`, waits `greeks_wait` (2 s) for population, then cancels those market data lines — they count against IB's ~100-line limit) → `open_option_position()` → `rank_opts()` selects the contract (each rejected strike logged at DEBUG with its reason; when none qualifies, a WARNING tallies the reasons) → bracket order placed with `transmit=False` on parent/SL until the final leg.
+`action_order_call/put` → `get_opt_chain()` (fetches chain, selects expiration — nearest, or next-after-today when `allow_0dte=False` — filters by moneyness, requests greeks via `genericTickList="100,101,106"`, waits `greeks_wait` (2 s) for population, then cancels those market data lines — they count against IB's ~100-line limit) → `open_option_position()` (refuses BUYs while `daily_loss_block()` names a reason — the limit reached, or it can't be checked — and, with `ORDER_BUDGET_PERCENT` set, while cash leaves no `budget()`; it reads the Budget itself) → `rank_opts()` selects the contract (each rejected strike logged at DEBUG with its reason; when none qualifies, a WARNING tallies the reasons) → bracket order placed with `transmit=False` on parent/SL until the final leg.
 
 ### TUI layout
 

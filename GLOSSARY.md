@@ -42,7 +42,7 @@ A position's Realized P&L plus its Unrealized P&L.
 ### Sizing and risk
 
 **Budget**:
-The cash allotted to a single Open, a fixed percentage of the account's current cash balance. Recomputed for every Open; there is no per-session pool.
+The cash allotted to a single Open, a fixed percentage of the account's current cash balance. Recomputed for every Open; there is no per-session pool. While cash is unknown there is no Budget, and an Open that needs one (an option Open, or a stock Open with a blank quantity) is refused.
 _Avoid_: Session budget, allocation
 
 **Auto Quantity**:
@@ -53,7 +53,7 @@ An Open bundled with its protective Stop Loss and/or Take Profit, which sit on t
 _Avoid_: OCO, attached orders
 
 **Daily Loss Limit**:
-The day's loss threshold, as a percentage of net liquidation, beyond which Opens (long or short) are refused. Closes are never refused.
+The day's loss threshold, as a percentage of net liquidation, beyond which Opens (long or short) are refused. Opens are also refused while the limit can't be checked (net liquidation unknown or ≤ 0). Closes are never refused.
 
 ### Signals
 
