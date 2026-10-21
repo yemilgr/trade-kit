@@ -412,11 +412,10 @@ class TradingApp(App):
                     table.add_columns(
                         "SYMBOL",
                         "QTY",
-                        "PRICE",
                         "COST",
-                        "VALUE",
-                        "UNREAL(%)",
-                        "REAL(%)",
+                        "MKT VALUE",
+                        "UNREALIZED(%)",
+                        "REALIZED(%)",
                     )
                     yield table
 
@@ -552,9 +551,7 @@ class TradingApp(App):
         self.query_one("#account_netliq", Static).update(
             self.dollars(account.net_liquidation)
         )
-        self.query_one("#account_bp", Static).update(
-            self.dollars(account.buying_power)
-        )
+        self.query_one("#account_bp", Static).update(self.dollars(account.buying_power))
 
         pnl = account.daily_pnl
         sign = "+" if pnl >= 0 else ""
@@ -626,8 +623,7 @@ class TradingApp(App):
         values = (
             pos.localSymbol or pos.symbol,
             f"{pos.quantity:,.0f}",
-            f"{pos.market_price:.2f}",
-            f"{pos.avg_cost:.2f}",
+            f"{pos.avg_cost * pos.quantity:.2f}",
             f"{pos.market_value:,.2f}",
         )
         if pos.realized_pnl == 0:
