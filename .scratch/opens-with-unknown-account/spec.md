@@ -1,6 +1,6 @@
 # Refuse Opens while the account is unknown
 
-Status: ready-for-agent
+Status: resolved
 
 Grew out of [issues/01-refuse-opens-while-the-account-is-unknown.md](issues/01-refuse-opens-while-the-account-is-unknown.md), which was found while fixing the account bar on IB Gateway (Out of Scope of [../gateway-account-bar/spec.md](../gateway-account-bar/spec.md)). Vocabulary: `GLOSSARY.md` → Sizing and risk.
 
