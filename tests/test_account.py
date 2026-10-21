@@ -171,17 +171,23 @@ async def test_missing_cash_leaves_no_budget_to_size_a_blank_quantity_open(
     assert "account cash is unavailable" in error
 
 
-async def test_missing_net_liquidation_leaves_the_daily_loss_limit_unchecked(
-    client, ib, ports, monkeypatch
+@pytest.mark.parametrize("sender", ["tws_account", "gateway_account"])
+async def test_missing_net_liquidation_refuses_opens_while_the_limit_is_set(
+    client, ib, ports, logs, monkeypatch, sender
 ):
-    # As with no account at all; refusing Opens here is a separate change
     monkeypatch.setenv("DAILY_LOSS_PERCENT", "5")
+    getattr(ib, sender)()
     drop(ib, "NetLiquidationByCurrency")
     await reported_account(client, ports)
+    ib.set_quote("AAPL", bid=99.9, ask=100.0)
 
-    ib.pnlEvent.emit(PnL(account="DU1", dailyPnL=-600))
+    await client.open_equity_position("AAPL", Direction.LONG, quantity=10)
 
-    assert not client.daily_loss_limit_reached()
+    assert ib.placed == []
+    assert any(
+        "Daily loss limit can't be checked" in m
+        for m in messages(logs, LogLevel.WARNING)
+    )
 
 
 async def test_a_value_still_missing_is_warned_once_per_connection(

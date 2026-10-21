@@ -1,6 +1,6 @@
 # 01 — Refuse Opens while the account is unknown
 
-Status: needs-triage
+Status: resolved
 Blocked by: None
 
 Found while fixing the account bar on IB Gateway. See the Out of Scope section of [../../gateway-account-bar/spec.md](../../gateway-account-bar/spec.md). Vocabulary: `GLOSSARY.md` → Sizing and risk.
@@ -33,3 +33,7 @@ When a check can't be done, treat it as failed, the same as when the limit has b
 - Confirm that refusing Opens is the right behaviour, rather than letting them through with a warning.
 - Should the `GLOSSARY.md` entry for Daily Loss Limit say that Opens are also refused while net liquidation is unknown?
 - Should the LOSS LIMIT cell (`--` today) make the blocked state visible, for example in red?
+
+## Comments
+
+- 2026-10-21: Triaged into [../spec.md](../spec.md) (`ready-for-agent`), which answers the questions above.

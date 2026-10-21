@@ -575,11 +575,11 @@ class IBClient:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return {}
 
-        if self.daily_loss_limit_reached():
+        refusal = self.daily_loss_refusal()
+        if refusal:
             self._log(
                 LogLevel.WARNING,
-                f"Daily loss limit reached (day P&L {self.daily_pnl:.2f}); "
-                f"blocking new {direction.value} open on {symbol}",
+                f"{refusal}; blocking new {direction.value} open on {symbol}",
             )
             return {}
 
@@ -651,14 +651,15 @@ class IBClient:
         action: str,  # "BUY" or "SELL"
         order_type: str = "LMT",
         quantity: Optional[int] = None,
-        budget: Optional[float] = None,
     ) -> Dict[str, Trade]:
         """Place a limit order for an option contract.
 
         Args:
             option_chain (List[Opt]): The list of option objects to trade
             action (str): Order action - "BUY" or "SELL"
-            quantity (int, optional): Number of contracts to trade. If None, it will be calculated based on the budget.
+            quantity (int, optional): Number of contracts to trade. If None, it
+                is sized from the Budget (1 contract with ORDER_BUDGET_PERCENT
+                unset); refused while cash leaves no Budget to size it from.
 
         Returns:
             Dict[str, Trade]: A dictionary of placed trades keyed by option local symbol.
@@ -667,11 +668,18 @@ class IBClient:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return {}
 
-        if action.upper() == "BUY" and self.daily_loss_limit_reached():
+        refusal = self.daily_loss_refusal() if action.upper() == "BUY" else None
+        if refusal:
+            self._log(LogLevel.WARNING, f"{refusal}; blocking new option open")
+            return {}
+
+        budget = self.budget()
+        if quantity is None and budget is None and self.config.budget_percent():
+            # Never 1 contract that may cost more than the Budget allows
             self._log(
                 LogLevel.WARNING,
-                f"Daily loss limit reached (day P&L {self.daily_pnl:.2f}); "
-                f"blocking new BUY orders",
+                "Budget can't be computed: account cash is unavailable; "
+                "option order not sent",
             )
             return {}
 
@@ -1400,12 +1408,32 @@ class IBClient:
         """True if today's P&L loss has hit the configured daily-loss cap.
 
         Compares IB's streamed daily P&L (realized + unrealized) against
-        daily_loss_limit(). Disabled (returns False) when there is no limit
-        (the percent is unset or net-liq is unavailable), so behavior is
-        unchanged unless the user opts in.
+        daily_loss_limit(). False when there is no limit (the percent is unset
+        or net-liq is unavailable); Opens check daily_loss_refusal(), which also
+        refuses them while the limit can't be computed.
         """
         limit = self.daily_loss_limit()
         return limit is not None and self.daily_pnl <= -limit
+
+    def daily_loss_refusal(self) -> Optional[str]:
+        """Why the Daily Loss Limit refuses Opens, or None while it allows them.
+
+        A limit that can't be checked (DAILY_LOSS_PERCENT set, but net
+        liquidation unknown or <= 0) refuses them like a limit reached.
+        """
+        if not self.config.daily_loss_percent():
+            return None
+        if self.daily_loss_limit() is None:
+            net_liquidation = self.account.net_liquidation if self.account else None
+            why = (
+                "net liquidation is unavailable"
+                if net_liquidation is None
+                else f"net liquidation is {net_liquidation:.2f}"
+            )
+            return f"Daily loss limit can't be checked: {why}"
+        if self.daily_loss_limit_reached():
+            return f"Daily loss limit reached (day P&L {self.daily_pnl:.2f})"
+        return None
 
     def budget(self) -> Optional[float]:
         """Cash allotted to a single Open: ORDER_BUDGET_PERCENT of current cash.
