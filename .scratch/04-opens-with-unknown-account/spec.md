@@ -2,7 +2,7 @@
 
 Status: resolved
 
-Grew out of [issues/01-refuse-opens-while-the-account-is-unknown.md](issues/01-refuse-opens-while-the-account-is-unknown.md), which was found while fixing the account bar on IB Gateway (Out of Scope of [../gateway-account-bar/spec.md](../gateway-account-bar/spec.md)). Vocabulary: `GLOSSARY.md` → Sizing and risk.
+Grew out of [issues/01-refuse-opens-while-the-account-is-unknown.md](issues/01-refuse-opens-while-the-account-is-unknown.md), which was found while fixing the account bar on IB Gateway (Out of Scope of [../02-gateway-account-bar/spec.md](../02-gateway-account-bar/spec.md)). Vocabulary: `GLOSSARY.md` → Sizing and risk.
 
 ## Problem Statement
 
@@ -109,7 +109,7 @@ While Opens are refused because the Daily Loss Limit can't be checked, the LOSS 
 
 ## Out of Scope
 
-- **Refreshing account values after connect** ([../live-account-bar/issues/01-refresh-the-account-bar-after-connect.md](../live-account-bar/issues/01-refresh-the-account-bar-after-connect.md)). Until that lands, a value missing at connect stays missing, and Opens stay refused, until `r`. The two changes don't block each other.
+- **Refreshing account values after connect** ([../03-live-account-bar/issues/01-refresh-the-account-bar-after-connect.md](../03-live-account-bar/issues/01-refresh-the-account-bar-after-connect.md)). Until that lands, a value missing at connect stays missing, and Opens stay refused, until `r`. The two changes don't block each other.
 - **Refusing option Opens before fetching the chain.** The refusal comes after `get_opt_chain()` (a few seconds), as the Daily Loss Limit refusal does today.
 - Changing the blank-quantity stock refusal from ERROR to WARNING, or rewording it.
 - SELL option Opens. The UI never sends them, and the Daily Loss Limit already applies only to BUY.

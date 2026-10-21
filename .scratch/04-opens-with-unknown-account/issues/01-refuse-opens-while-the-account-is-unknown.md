@@ -3,7 +3,7 @@
 Status: resolved
 Blocked by: None
 
-Found while fixing the account bar on IB Gateway. See the Out of Scope section of [../../gateway-account-bar/spec.md](../../gateway-account-bar/spec.md). Vocabulary: `GLOSSARY.md` → Sizing and risk.
+Found while fixing the account bar on IB Gateway. See the Out of Scope section of [../../02-gateway-account-bar/spec.md](../../02-gateway-account-bar/spec.md). Vocabulary: `GLOSSARY.md` → Sizing and risk.
 
 ## Problem
 

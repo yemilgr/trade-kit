@@ -3,7 +3,7 @@
 Status: needs-triage
 Blocked by: None
 
-Found while fixing the account bar on IB Gateway. See the Out of Scope section of [../../gateway-account-bar/spec.md](../../gateway-account-bar/spec.md). Vocabulary: `GLOSSARY.md` → Sizing and risk.
+Found while fixing the account bar on IB Gateway. See the Out of Scope section of [../../02-gateway-account-bar/spec.md](../../02-gateway-account-bar/spec.md). Vocabulary: `GLOSSARY.md` → Sizing and risk.
 
 ## Problem
 
@@ -29,4 +29,4 @@ Effects beyond the display:
 ## To decide in triage
 
 - Is an IB-throttled refresh (on position change, otherwise about every 3 minutes) enough? The alternative is a separate `reqAccountSummary` subscription, also throttled by IB.
-- Should this land before or after [opens-with-unknown-account](../../opens-with-unknown-account/issues/01-refuse-opens-while-the-account-is-unknown.md)? They don't block each other.
+- Should this land before or after [opens-with-unknown-account](../../04-opens-with-unknown-account/issues/01-refuse-opens-while-the-account-is-unknown.md)? They don't block each other.
