@@ -440,7 +440,7 @@ class TradingApp(App):
             with Vertical(id="right_col"):
                 with Container(id="log_panel", classes="panel"):
                     yield Static("ACTIVITY LOG", classes="panel_title")
-                    with ScrollableContainer(id="logs_scroll"):
+                    with ScrollableContainer(id="logs_scroll", can_focus=False):
                         yield Static("", id="logs_content")
 
                 with Container(id="signals_panel", classes="panel"):
@@ -449,7 +449,7 @@ class TradingApp(App):
                         id="signals_title",
                         classes="panel_title",
                     )
-                    with ScrollableContainer(id="signals_scroll"):
+                    with ScrollableContainer(id="signals_scroll", can_focus=False):
                         yield Static("", id="signals_content")
 
         yield Footer()

@@ -127,7 +127,7 @@ Footer             ← key binding hints
 | `p` | Buy put option (opens modal) |
 | `l` | Open long stock (opens modal; blank quantity = sized from budget) |
 | `s` | Open short stock (opens modal; blank quantity = sized from budget) |
-| `x` / `space` (orders table focused) | Cancel the selected open order (`IBClient.cancel_order()`; refuses orders placed outside trade-kit). Tab switches tables |
+| `x` / `space` (orders table focused) | Cancel the selected open order (`IBClient.cancel_order()`; refuses orders placed outside trade-kit). Tab alternates between the positions and orders tables only (log and Signals aren't focusable) |
 | `x` / `Enter` | Close selected position (cancels its SL/TP first; refuses while SL/TP placed outside trade-kit rest on it) |
 | `h` / `space` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
 | `b` | Break-even stop for the selected position: moves its SL to the entry price (or places one if none rests); only while in profit, never lowers a stop (`IBClient.set_break_even_stop()`; refuses while SL/TP placed outside trade-kit rest on it) |
