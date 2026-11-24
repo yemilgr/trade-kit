@@ -141,7 +141,7 @@ class IBClient:
         self.on_account_update: Optional[Callable[[Account], None]] = None
         self.on_positions_update: Optional[Callable[[List[Position]], None]] = None
         self.on_quote_update: Optional[Callable[[Quote], None]] = None
-        self.on_order_update: Optional[Callable[[Order], None]] = None
+        self.on_orders_update: Optional[Callable[[List[Order]], None]] = None
 
         # State
         self.account: Optional[Account] = None
@@ -238,6 +238,8 @@ class IBClient:
             self.ib.updatePortfolioEvent += self._on_portfolio_update
             self.ib.positionEvent += self._on_position
             self.ib.orderStatusEvent += self._on_order_status
+            self.ib.newOrderEvent += self._on_order_status
+            self.ib.openOrderEvent += self._on_order_status
             self.ib.pnlEvent += self._on_pnl
             self.ib.pnlSingleEvent += self._on_pnl_single
 
@@ -245,6 +247,7 @@ class IBClient:
             # self.ib.managedAccounts()
             await self.update_account()
             await self.update_positions()
+            self._emit_orders()
 
             # Subscribe to real-time daily P&L for the account
             if accounts:
@@ -292,6 +295,8 @@ class IBClient:
         if self.ib.isConnected():
             self.ib.disconnect()
             self._log(LogLevel.INFO, "Disconnected from IB")
+        if self.on_orders_update:
+            self.on_orders_update([])
 
     async def update_account(self):
         """Request and update account information."""
@@ -1524,40 +1529,74 @@ class IBClient:
         except Exception as e:
             self._log(LogLevel.ERROR, f"Error processing ticker update: {str(e)}")
 
-    def _on_order_status(self, trade: Trade):
-        """Callback for order status updates.
+    @staticmethod
+    def _to_order(trade: Trade) -> Order:
+        """The UI's view of an ib_async Trade."""
+        ib_order = trade.order
+        action = ib_order.action
+        return Order(
+            symbol=trade.contract.localSymbol or trade.contract.symbol,
+            side=OrderSide.BUY if action == "BUY" else OrderSide.SELL,
+            quantity=int(ib_order.totalQuantity),
+            order_type=ib_order.orderType,
+            order_id=ib_order.orderId,
+            status=trade.orderStatus.status,
+            filled_quantity=int(trade.orderStatus.filled),
+            avg_fill_price=trade.orderStatus.avgFillPrice,
+            limit_price=num(ib_order.lmtPrice) if ib_order.orderType in ("LMT", "STP LMT") else None,
+            stop_price=num(ib_order.auxPrice) if ib_order.orderType in ("STP", "STP LMT") else None,
+            tif=ib_order.tif,
+        )
 
-        Args:
-            trade: ib_async Trade object with order status.
-        """
-        self._log(LogLevel.DEBUG, "Order status update received")
+    def active_orders(self) -> List[Order]:
+        """Orders IB reports as still working, oldest first."""
+        trades = sorted(
+            (t for t in self.ib.openTrades() if not t.isDone()),
+            key=lambda t: (t.order.permId, t.order.orderId),
+        )
+        return [self._to_order(t) for t in trades]
+
+    def _emit_orders(self, *_):
+        """Push the snapshot of working orders to the UI."""
+        if not self.on_orders_update:
+            return
         try:
-            status = trade.orderStatus.status
-            filled = trade.orderStatus.filled
-            avg_price = trade.orderStatus.avgFillPrice
-
-            # Determine side from order action
-            action = trade.order.action
-            side = OrderSide.BUY if action == "BUY" else OrderSide.SELL
-
-            order = Order(
-                symbol=trade.contract.symbol,
-                side=side,
-                quantity=int(trade.order.totalQuantity),
-                order_type=trade.order.orderType,
-                order_id=trade.order.orderId,
-                status=status,
-                filled_quantity=int(filled),
-                avg_fill_price=avg_price,
-            )
-
-            self._log(
-                LogLevel.INFO,
-                f"Order update: {order.symbol} ({order.order_id}) - {status}",
-            )
-
-            if self.on_order_update:
-                self.on_order_update(order)
-
+            self.on_orders_update(self.active_orders())
         except Exception as e:
             self._log(LogLevel.ERROR, f"Error processing order status: {str(e)}")
+
+    def _on_order_status(self, trade: Trade, *_):
+        """Callback for order events (new, open, status): refresh the panel."""
+        self._log(LogLevel.DEBUG, "Order status update received")
+        self._emit_orders()
+
+    async def cancel_order(self, order_id: int) -> bool:
+        """Cancel a working order by id. Refuses (WARNING) one trade-kit can't
+        manage, such as an order placed by hand in TWS."""
+        trade = next(
+            (t for t in self.ib.openTrades() if t.order.orderId == order_id), None
+        )
+        if trade is None or trade.isDone():
+            return False
+        name = trade.contract.localSymbol or trade.contract.symbol
+        if not self._manageable(trade.order):
+            self._log(
+                LogLevel.WARNING,
+                f"{trade.order.orderType} on {name} was placed outside trade-kit; "
+                "cancel it in TWS, or run trade-kit with IB_CLIENT_ID=0",
+            )
+            return False
+        self.ib.cancelOrder(trade.order)
+        self._log(
+            LogLevel.INFO,
+            f"Cancelling {trade.order.orderType} [{trade.order.orderId}] on {name}",
+        )
+        if not await self._wait_until_done([trade], self.cancel_timeout):
+            self._log(
+                LogLevel.ERROR,
+                f"IB did not confirm cancelling {trade.order.orderType} "
+                f"[{trade.order.orderId}] on {name}",
+            )
+            return False
+        self._emit_orders()
+        return True

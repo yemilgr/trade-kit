@@ -326,8 +326,10 @@ class TradingApp(App):
         ("l", "open_long", "Long Stock"),
         ("s", "open_short", "Short Stock"),
         ("x", "close_position", "Close Pos"),
+        ("x", "cancel_order", "Cancel Order"),
         ("h", "close_half", "Close Half"),
         ("space", "close_half", "Close Half"),
+        ("space", "cancel_order", "Cancel Order"),
         # ("d", "close_all", "Close All"),
         # One m, two labels: check_action() hides the one that doesn't apply
         ("m", "maximize_positions", "Maximize"),
@@ -347,11 +349,12 @@ class TradingApp(App):
         self.log_messages: list[LogMessage] = []  # newest first
         self.max_logs = 200
         self._positions: list[Position] = []
+        self._orders: list[Order] = []
 
         self.client.on_log = self.on_log
         self.client.on_account_update = self.on_account_update
         self.client.on_positions_update = self.on_positions_update
-        self.client.on_order_update = self.on_order_update
+        self.client.on_orders_update = self.on_orders_update
 
         self.signals: list[Signal] = []  # newest first
         self.max_signals = 200
@@ -420,10 +423,10 @@ class TradingApp(App):
                     yield table
 
                 with Container(id="orders_panel", classes="panel"):
-                    yield Static("ORDER ACTIVITY", classes="panel_title")
+                    yield Static("OPEN ORDERS", classes="panel_title")
                     orders_table = DataTable(id="orders_table", cursor_type="row")
                     orders_table.add_columns(
-                        "TIME", "SYMBOL", "SIDE", "QTY", "TYPE", "STATUS"
+                        "SYMBOL", "SIDE", "QTY", "TYPE", "PRICE", "TIF", "STATUS"
                     )
                     yield orders_table
 
@@ -666,18 +669,30 @@ class TradingApp(App):
         # when the cursor would be out of view
         table.scroll_to(scroll_x, scroll_y, animate=False)
 
-    def on_order_update(self, order: Order):
+    def on_orders_update(self, orders: list[Order]):
+        self._orders = orders
         table = self.query_one("#orders_table", DataTable)
-        time_str = datetime.now().strftime("%H:%M:%S")
-        side_style = "bold green" if order.side == OrderSide.BUY else "bold red"
-        table.add_row(
-            time_str,
-            order.symbol,
-            Text(order.side.value, style=side_style),
-            str(order.quantity),
-            order.order_type,
-            order.status,
-        )
+        rows = {
+            str(order.order_id): [
+                Text(order.symbol),
+                Text(
+                    order.side.value,
+                    style="bold green" if order.side == OrderSide.BUY else "bold red",
+                ),
+                Text(str(order.quantity)),
+                Text(order.order_type),
+                Text(order.display_price),
+                Text(order.tif),
+                Text(order.status),
+            ]
+            for order in orders
+        }
+        if list(rows) == [row.key.value for row in table.ordered_rows]:
+            for key, cells in rows.items():
+                for column, cell in zip(table.ordered_columns, cells):
+                    table.update_cell(key, column.key, cell, update_width=True)
+        else:
+            self.rebuild_keeping_selection(table, rows)
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id
@@ -761,6 +776,21 @@ class TradingApp(App):
             return None
         return self._positions[row_idx]
 
+    def selected_order(self) -> Order | None:
+        table = self.query_one("#orders_table", DataTable)
+        if not self._orders or table.row_count == 0:
+            return None
+        row_idx = table.cursor_row
+        if row_idx < 0 or row_idx >= len(self._orders):
+            return None
+        return self._orders[row_idx]
+
+    @work(group="orders")
+    async def action_cancel_order(self):
+        order = self.selected_order()
+        if order is not None and order.order_id is not None:
+            await self.client.cancel_order(order.order_id)
+
     @work(exclusive=True)
     async def action_close_position(self):
         position = self.selected_position()
@@ -787,6 +817,12 @@ class TradingApp(App):
             return not self.positions_maximized
         if action == "restore_positions":
             return self.positions_maximized
+        # x and space close from the positions table, cancel from the orders one
+        on_orders = getattr(self.focused, "id", None) == "orders_table"
+        if action == "cancel_order":
+            return on_orders
+        if action in ("close_position", "close_half"):
+            return not on_orders
         return True
 
     def action_maximize_positions(self):

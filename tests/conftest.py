@@ -75,6 +75,8 @@ class FakeIB:
         self.updatePortfolioEvent = Event()
         self.positionEvent = Event()
         self.orderStatusEvent = Event()
+        self.newOrderEvent = Event()
+        self.openOrderEvent = Event()
         self.pnlEvent = Event()
         self.pnlSingleEvent = Event()
 

@@ -229,6 +229,19 @@ class Order:
     filled_quantity: int = 0
     avg_fill_price: float = 0.0
     submit_time: Optional[datetime] = None
+    limit_price: Optional[float] = None
+    stop_price: Optional[float] = None
+    tif: str = ""
+
+    @property
+    def display_price(self) -> str:
+        """Price column: the limit and/or stop price, `--` for a market order."""
+        prices = [
+            f"{price:,.2f}"
+            for price in (self.limit_price, self.stop_price)
+            if price is not None
+        ]
+        return " / ".join(prices) if prices else "--"
 
     @property
     def is_filled(self) -> bool:
@@ -238,7 +251,14 @@ class Order:
     @property
     def is_active(self) -> bool:
         """Check if order is still active (not filled or cancelled)."""
-        return self.status in ("PreSubmit", "Submitted", "PartiallyFilled")
+        return self.status in (
+            "ApiPending",
+            "PendingSubmit",
+            "PreSubmitted",
+            "PreSubmit",
+            "Submitted",
+            "PartiallyFilled",
+        )
 
     def __str__(self) -> str:
         """Formatted string representation."""
