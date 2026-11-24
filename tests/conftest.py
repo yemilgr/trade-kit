@@ -295,9 +295,11 @@ class FakeIB:
             # IB confirms a modify asynchronously with an openOrder, which
             # updates the resting trade's order.
             if self.confirms_modifies:
-                asyncio.get_running_loop().call_soon(
+                loop = asyncio.get_running_loop()
+                loop.call_soon(
                     setattr, resting.order, "totalQuantity", order.totalQuantity
                 )
+                loop.call_soon(setattr, resting.order, "auxPrice", order.auxPrice)
             return resting
         self.events.append(("place", contract, order))
         return Trade(

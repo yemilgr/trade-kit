@@ -127,6 +127,9 @@ class Position:
     # nothing was closed today or the fills are unknown
     closed_value: float = 0.0
     closed_commission: float = 0.0
+    # Shares per contract (100 for an equity option, 1 for a stock): IB's
+    # avg_cost is per contract
+    multiplier: float = 1.0
 
     @property
     def total_pnl(self) -> float:
@@ -164,6 +167,21 @@ class Position:
         if cost_basis <= 0:
             return None
         return (self.realized_pnl / cost_basis) * 100
+
+    def break_even_price(self) -> float:
+        """The entry price per share, rounded to cents: IB's avg_cost is per
+        contract, so an option's is its price times the multiplier."""
+        return round(self.avg_cost / (self.multiplier or 1.0), 2)
+
+    def in_profit(self) -> bool:
+        """Whether the market price is beyond the entry price in the
+        position's direction (above for a Long, below for a Short)."""
+        if self.market_price <= 0:
+            return False
+        entry = self.break_even_price()
+        if self.quantity > 0:
+            return self.market_price > entry
+        return self.market_price < entry
 
     def half_quantity(self) -> int:
         """What a Close Half sells: half the position, rounded up, so a

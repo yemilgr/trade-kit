@@ -266,11 +266,13 @@ class ConfirmClosePositionScreen(ModalScreen[bool]):
         position: "Position",
         quantity: int | None = None,
         heading: str = "CLOSE POSITION",
+        stop_price: float | None = None,
     ):
         super().__init__()
         self.position = position
         self.quantity = quantity  # None closes all of it
         self.heading = heading
+        self.stop_price = stop_price  # set: confirm a break-even stop, not a sale
 
     def compose(self) -> ComposeResult:
         pos = self.position
@@ -287,15 +289,19 @@ class ConfirmClosePositionScreen(ModalScreen[bool]):
             yield Rule()
             yield Label(f"SYMBOL:   {symbol}", classes="dialog_info")
             yield Label(f"POSITION: {direction} {qty:,.0f}", classes="dialog_info")
-            yield Label(
-                f"ACTION:   {action} {close_qty:,.0f} @ MKT", classes="dialog_info"
-            )
+            if self.stop_price is None:
+                order = f"{action} {close_qty:,.0f} @ MKT"
+            else:
+                order = f"{action} {qty:,.0f} STP @ {self.stop_price:,.2f}"
+            yield Label(f"ACTION:   {order}", classes="dialog_info")
             yield Label(f"P&L:      {sign}{pnl:,.2f}", classes="dialog_info")
             yield Rule()
             with Horizontal(id="close_pos_buttons"):
                 yield Button(
-                    f"{action} {close_qty:,.0f}",
-                    variant="error",
+                    f"{action} {close_qty:,.0f}"
+                    if self.stop_price is None
+                    else "SET STOP",
+                    variant="error" if self.stop_price is None else "warning",
                     id="close_pos_confirm",
                 )
                 yield Button("CANCEL", id="close_pos_cancel")
@@ -329,6 +335,7 @@ class TradingApp(App):
         ("x", "cancel_order", "Cancel Order"),
         ("h", "close_half", "Close Half"),
         ("space", "close_half", "Close Half"),
+        ("b", "break_even", "Break Even"),
         ("space", "cancel_order", "Cancel Order"),
         # ("d", "close_all", "Close All"),
         # One m, two labels: check_action() hides the one that doesn't apply
@@ -811,6 +818,19 @@ class TradingApp(App):
         if await self.push_screen_wait(screen):
             await self.client.close_half_position(position)
 
+    @work(exclusive=True)
+    async def action_break_even(self):
+        position = self.selected_position()
+        if not position:
+            return
+        screen = ConfirmClosePositionScreen(
+            position,
+            heading="BREAK EVEN STOP",
+            stop_price=position.break_even_price(),
+        )
+        if await self.push_screen_wait(screen):
+            await self.client.set_break_even_stop(position)
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         # A hidden action also passes its key on to the next binding for it
         if action == "maximize_positions":
@@ -821,7 +841,7 @@ class TradingApp(App):
         on_orders = getattr(self.focused, "id", None) == "orders_table"
         if action == "cancel_order":
             return on_orders
-        if action in ("close_position", "close_half"):
+        if action in ("close_position", "close_half", "break_even"):
             return not on_orders
         return True
 

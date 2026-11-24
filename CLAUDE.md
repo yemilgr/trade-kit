@@ -130,6 +130,7 @@ Footer             ← key binding hints
 | `x` / `space` (orders table focused) | Cancel the selected open order (`IBClient.cancel_order()`; refuses orders placed outside trade-kit). Tab switches tables |
 | `x` / `Enter` | Close selected position (cancels its SL/TP first; refuses while SL/TP placed outside trade-kit rest on it) |
 | `h` / `space` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
+| `b` | Break-even stop for the selected position: moves its SL to the entry price (or places one if none rests); only while in profit, never lowers a stop (`IBClient.set_break_even_stop()`; refuses while SL/TP placed outside trade-kit rest on it) |
 | `m` | Maximize the positions table (orders, log and signals hide; status and account bars stay); `m` again or `Escape` restores |
 | `r` | Reconnect to IB |
 | `ctrl+c` | Clear activity log |

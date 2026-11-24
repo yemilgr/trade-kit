@@ -393,6 +393,7 @@ class IBClient:
                     realized_pnl=item.realizedPNL,
                     closed_value=closed_value,
                     closed_commission=closed_commission,
+                    multiplier=float(item.contract.multiplier or 1),
                 )
                 self.positions[position.con_id] = position
                 positions_list.append(position)
@@ -947,6 +948,127 @@ class IBClient:
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to close half: {str(e)}")
             return None
+
+    async def set_break_even_stop(self, position: Position) -> bool:
+        """Move the position's Stop Loss to its entry price, or place one.
+
+        Only while the position is in profit, and never lowering a stop
+        (raising a short's) that already sits at or beyond the entry price.
+
+        Args:
+            position: The Position to protect.
+
+        Returns:
+            True if a stop now rests at (or beyond) break even.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return False
+
+        try:
+            item = await self._portfolio_item(position)
+            if not item:
+                return False
+            name = position.localSymbol or position.symbol
+            if item.contract.conId != position.con_id:
+                change = "is no longer held"
+            elif item.position != position.quantity:
+                change = f"is now {item.position:,.0f}, not {position.quantity:,.0f}"
+            else:
+                change = None
+            if change:
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} {change}; break-even stop not sent, press b again",
+                )
+                return False
+
+            be = position.break_even_price()
+            if not position.in_profit():
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} is not in profit (entry ${be:.2f}, market "
+                    f"${position.market_price:.2f}); break-even stop not sent",
+                )
+                return False
+
+            long = position.quantity > 0
+            action = "SELL" if long else "BUY"
+            if await self._refuse_if_outside_legs(
+                item.contract, action, name, "Break-even stop"
+            ):
+                return False
+
+            resting = [
+                t
+                for t in self.ib.openTrades()
+                if t.contract.conId == item.contract.conId and self._manageable(t.order)
+            ]
+            if any(
+                t.order.action != action and t.orderStatus.filled > 0 for t in resting
+            ):
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} has a partly filled Open; break-even stop not sent, "
+                    "press b again once it fills or is cancelled",
+                )
+                return False
+
+            stops = [
+                t
+                for t in self._active_legs(resting, action)
+                if t.order.orderType == "STP"
+            ]
+            # A stop already at or beyond entry protects more: leave it.
+            protected = [
+                t
+                for t in stops
+                if (t.order.auxPrice >= be if long else t.order.auxPrice <= be)
+            ]
+            loose = [t for t in stops if t not in protected]
+            if protected and not loose:
+                self._log(
+                    LogLevel.INFO,
+                    f"{name} already has a stop at or beyond break even "
+                    f"(${protected[0].order.auxPrice:.2f}); nothing to do",
+                )
+                return True
+
+            if stops:
+                for stop in loose:
+                    moved = copy.copy(stop.order)
+                    moved.auxPrice = be
+                    moved.transmit = True  # SL legs were placed untransmitted
+                    self.ib.placeOrder(stop.contract, moved)
+                    self._log(
+                        LogLevel.INFO,
+                        f"Break-even stop [{moved.orderId}] on {name} @ ${be:.2f}",
+                    )
+                confirmed = await self._wait_until(
+                    lambda: all(t.order.auxPrice == be for t in loose),
+                    self.cancel_timeout,
+                )
+                if not confirmed:
+                    self._log(
+                        LogLevel.ERROR,
+                        f"IB did not confirm moving the SL on {name} to break even; "
+                        "the previous stop may still rest",
+                    )
+                return confirmed
+
+            stop = StopOrder(action, abs(int(position.quantity)), be)
+            stop.tif = "GTC"
+            trade = self.ib.placeOrder(item.contract, stop)
+            self._log(
+                LogLevel.INFO,
+                f"Break-even stop [{trade.order.orderId}]: {action} "
+                f"{abs(int(position.quantity))} {name} @ ${be:.2f}",
+            )
+            return True
+
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to set break-even stop: {str(e)}")
+            return False
 
     def _manageable(self, order: IBOrder) -> bool:
         """Whether trade-kit may modify or cancel an order: one of its own,

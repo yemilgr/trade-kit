@@ -52,6 +52,10 @@ The quantity derived from the Budget when the trader leaves quantity blank: as m
 An Open bundled with its protective Stop Loss and/or Take Profit, which sit on the opposite side of the position (above the entry for a Short's stop, below it for a Long's).
 _Avoid_: OCO, attached orders
 
+**Break-Even Stop**:
+The Stop Loss moved to the position's entry price (average cost per share), so a position in profit can no longer close at a loss. Never lowers a stop already at or beyond entry; places a new one when none rests. Never adds risk.
+_Avoid_: Trailing stop
+
 **Daily Loss Limit**:
 The day's loss threshold, as a percentage of net liquidation, beyond which Opens (long or short) are refused. Opens are also refused while the limit can't be checked (net liquidation unknown or ≤ 0). Closes are never refused.
 
