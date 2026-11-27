@@ -567,7 +567,7 @@ class TradingApp(App):
         sign = "+" if pnl >= 0 else ""
         pnl_style = "bold lime" if pnl >= 0 else "bold red"
         daily_pnl = f"{sign}${pnl:,.2f}"
-        # The amount alone while net liq is unknown, like REAL(%) without a base
+        # The amount alone while net liq is unknown, like REALIZED(%) without a base
         pct = account.daily_pnl_percentage()
         if pct is not None:
             daily_pnl += f" ({sign}{pct:.2f}%)"

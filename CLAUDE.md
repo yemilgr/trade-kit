@@ -107,8 +107,8 @@ account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | LOSS LIMIT | DAIL
 main_container
   left_col
     positions_panel  ← DataTable (row cursor; three lines per row, text centered; x/Enter closes, h/space closes half;
-                       UNREAL(%) / REAL(%) cells like +150.00 [+30%], the only colored cells, each by its own sign;
-                       REAL(%) shows -- with nothing realized today, the amount alone if closed qty unknown)
+                       COST (avg cost × quantity), MKT VALUE; UNREALIZED(%) / REALIZED(%) cells like +150.00 [+30%], the only colored cells, each by its own sign;
+                       REALIZED(%) shows -- with nothing realized today, the amount alone if closed qty unknown)
     orders_panel     ← DataTable of OPEN ORDERS, one row per working order (SYMBOL SIDE QTY TYPE PRICE TIF STATUS);
                        IBClient pushes a snapshot of ib.openTrades() on new/open/status events; x/space cancel the selected one
   right_col

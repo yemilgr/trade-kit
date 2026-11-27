@@ -1,4 +1,4 @@
-"""Positions table: P&L split into UNREAL(%) and REAL(%), P&L cells colored by
+"""Positions table: P&L split into UNREALIZED(%) and REALIZED(%), P&L cells colored by
 their own sign, selection kept across live updates."""
 
 import pytest
@@ -46,11 +46,11 @@ def cell(app, row, column) -> str:
 
 
 def unreal(app, row) -> str:
-    return cell(app, row, 5)
+    return cell(app, row, 4)
 
 
 def real(app, row) -> str:
-    return cell(app, row, 6)
+    return cell(app, row, 5)
 
 
 def selected_symbol(app) -> str:
@@ -87,7 +87,7 @@ async def test_pnl_is_split_into_unrealized_and_realized_columns(app):
         await pilot.pause()
         labels = [str(column.label) for column in table(app).ordered_columns]
         assert labels == [
-            "SYMBOL", "QTY", "PRICE", "COST", "VALUE", "UNREAL(%)", "REAL(%)"
+            "SYMBOL", "QTY", "COST", "MKT VALUE", "UNREALIZED(%)", "REALIZED(%)"
         ]
 
 
@@ -223,8 +223,8 @@ async def test_each_pnl_cell_is_colored_by_its_own_sign(app):
             ]
         )
         await pilot.pause()
-        assert colors(app, 1)[5:] == [RED, GREEN]
-        assert bold(app, 1) == [False] * 5 + [True, True]
+        assert colors(app, 1)[4:] == [RED, GREEN]
+        assert bold(app, 1) == [False] * 4 + [True, True]
 
 
 async def test_a_pnl_cell_at_zero_is_uncolored(app):
@@ -239,8 +239,8 @@ async def test_a_pnl_cell_at_zero_is_uncolored(app):
         )
         await pilot.pause()
         row = colors(app, 0)
-        assert row[5] not in (GREEN, RED)
-        assert row[6] == RED
+        assert row[4] not in (GREEN, RED)
+        assert row[5] == RED
 
 
 async def test_selected_row_keeps_its_pnl_color(app):
@@ -249,8 +249,8 @@ async def test_selected_row_keeps_its_pnl_color(app):
         await pilot.pause()
         assert table(app).cursor_row == 0
         row = colors(app, 0)
-        assert row[5] == RED
-        assert real(app, 0) == "--" and row[6] not in (GREEN, RED)
+        assert row[4] == RED
+        assert real(app, 0) == "--" and row[5] not in (GREEN, RED)
 
 
 async def test_only_the_pnl_cells_are_green_or_red(app):
@@ -260,10 +260,10 @@ async def test_only_the_pnl_cells_are_green_or_red(app):
         )
         await pilot.pause()
         winning, losing = colors(app, 0), colors(app, 1)
-        assert (winning[5], losing[5]) == (GREEN, RED)
-        assert not {GREEN, RED} & set(winning[:5] + losing[:5])
+        assert (winning[4], losing[4]) == (GREEN, RED)
+        assert not {GREEN, RED} & set(winning[:4] + losing[:4])
         assert [real(app, 0), real(app, 1)] == ["--", "--"]
-        assert not {winning[6], losing[6]} & {GREEN, RED}
+        assert not {winning[5], losing[5]} & {GREEN, RED}
 
 
 async def test_break_even_row_is_uncolored_and_unsigned(app):
@@ -281,9 +281,9 @@ async def test_pnl_cell_turns_red_when_its_position_starts_losing(app):
         app.on_positions_update([position("AAPL", 1, -50.0)])
         await pilot.pause()
         row = colors(app, 0)
-        assert row[5] == RED
+        assert row[4] == RED
         assert (unreal(app, 0), real(app, 0)) == ("-50.00 [-5%]", "--")
-        assert row[6] not in (GREEN, RED)
+        assert row[5] not in (GREEN, RED)
 
 async def test_selection_survives_a_positions_update(app):
     async with app.run_test(size=SIZE) as pilot:
