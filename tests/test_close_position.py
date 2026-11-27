@@ -73,3 +73,21 @@ async def test_close_sends_nothing_while_a_tws_placed_stop_exists(client, ib, lo
     assert ib.events == []
     [warning] = messages(logs, LogLevel.WARNING)
     assert "AAPL" in warning and "IB_CLIENT_ID=0" in warning
+
+
+async def test_closing_orders_state_their_time_in_force(client, ib):
+    # Left blank, TWS answers with error 10349 as it applies its order preset
+    ib.hold("AAPL", 50, con_id=265598)
+
+    await client.close_position(AAPL_LONG_50)
+    await client.close_half_position(
+        Position(
+            symbol="AAPL",
+            localSymbol="AAPL",
+            quantity=50,
+            avg_cost=100.0,
+            con_id=265598,
+        )
+    )
+
+    assert [order.tif for _, order in ib.placed] == ["DAY", "DAY"]

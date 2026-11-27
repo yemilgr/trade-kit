@@ -135,6 +135,9 @@ class IBClient:
         self.greeks_wait: float = 2.0
         # Seconds to wait for IB to confirm bracket cancels before a Close
         self.cancel_timeout: float = 3.0
+        # Seconds a cancelled Close Half has to show up filled or live again
+        # before it is reported (see close_half_position)
+        self.reject_grace: float = 5.0
 
         # Callbacks for UI updates
         self.on_log: Optional[Callable[[LogMessage], None]] = None
@@ -242,6 +245,9 @@ class IBClient:
             self.ib.openOrderEvent += self._on_order_status
             self.ib.pnlEvent += self._on_pnl
             self.ib.pnlSingleEvent += self._on_pnl_single
+            # r reconnects on the same IB: don't log each error twice
+            self.ib.errorEvent -= self._on_ib_error
+            self.ib.errorEvent += self._on_ib_error
 
             # Request initial data
             # self.ib.managedAccounts()
@@ -799,7 +805,7 @@ class IBClient:
             qty = abs(int(position.quantity))
             side = OrderSide.SELL if position.quantity > 0 else OrderSide.BUY
 
-            ib_order = MarketOrder(action, qty)
+            ib_order = MarketOrder(action, qty, tif="DAY")
             trade = self.ib.placeOrder(contract, ib_order)
 
             order = Order(
@@ -912,20 +918,25 @@ class IBClient:
                 )
                 return None
 
-            trade = self.ib.placeOrder(item.contract, MarketOrder(action, qty))
+            trade = self.ib.placeOrder(
+                item.contract, MarketOrder(action, qty, tif="DAY")
+            )
             self._log(
                 LogLevel.INFO,
                 f"Close Half: {action} {qty} {name} @ MKT (ID: {trade.order.orderId})",
             )
 
-            def on_status(trade: Trade):
+            checking = False
+
+            def check():
+                nonlocal checking
+                checking = False
                 if not trade.isDone():
-                    return
-                # IB reports a rejection more than once (Cancelled, Inactive)
+                    return  # live after all: keep watching
                 trade.statusEvent -= on_status
-                # The Bracket is already shrunk: the rest is underprotected.
                 status = trade.orderStatus.status
                 if status != OrderStatus.Filled:
+                    # The Bracket is already shrunk: the rest is underprotected.
                     filled = int(trade.orderStatus.filled)
                     self._log(
                         LogLevel.ERROR,
@@ -933,6 +944,15 @@ class IBClient:
                         f"{filled}: still holding {size - filled}, SL/TP cover at "
                         f"most {remaining}",
                     )
+
+            # ib_async marks an order Cancelled on any IB error code it doesn't
+            # list as a warning, even one IB goes on to fill: wait before
+            # believing it. A rejection arrives more than once.
+            def on_status(_: Trade):
+                nonlocal checking
+                if trade.isDone() and not checking:
+                    checking = True
+                    asyncio.get_running_loop().call_later(self.reject_grace, check)
 
             trade.statusEvent += on_status
             return Order(
@@ -1686,6 +1706,17 @@ class IBClient:
             self.on_orders_update(self.active_orders())
         except Exception as e:
             self._log(LogLevel.ERROR, f"Error processing order status: {str(e)}")
+
+    def _on_ib_error(self, req_id: int, code: int, text: str, *_):
+        """Log what IB says about an order: ib_async only logs it to stderr,
+        which the TUI hides."""
+        trade = next((t for t in self.ib.trades() if t.order.orderId == req_id), None)
+        if req_id <= 0 or trade is None:
+            return
+        name = trade.contract.localSymbol or trade.contract.symbol
+        # 202 confirms a cancel, including the ones trade-kit asks for
+        level = LogLevel.DEBUG if code == 202 else LogLevel.WARNING
+        self._log(level, f"IB {code} on order [{req_id}] {name}: {text}")
 
     def _on_order_status(self, trade: Trade, *_):
         """Callback for order events (new, open, status): refresh the panel."""

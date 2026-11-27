@@ -1,5 +1,7 @@
 """Close Half through IBClient: half the position, rounded up, at market."""
 
+import asyncio
+
 from ib_async import LimitOrder, Stock, StopOrder
 
 from conftest import messages
@@ -190,6 +192,7 @@ async def test_close_half_cancelled_by_ib_says_the_rest_is_underprotected(
     sale.orderStatus.filled = 2
     sale.orderStatus.status = "Cancelled"  # IB cancelled the rest
     sale.statusEvent.emit(sale)
+    await asyncio.sleep(client.reject_grace * 3)
 
     [error] = messages(logs, LogLevel.ERROR)
     assert "AAPL" in error and "holding 8" in error and "at most 5" in error
@@ -332,5 +335,34 @@ async def test_close_half_rejected_by_ib_is_reported_once(client, ib, logs):
     for status in ("Cancelled", "Inactive"):  # as IB reports a rejection
         sale.orderStatus.status = status
         sale.statusEvent.emit(sale)
+    await asyncio.sleep(client.reject_grace * 3)
 
     assert len(messages(logs, LogLevel.ERROR)) == 1
+
+
+async def test_close_half_filled_after_a_spurious_cancel_is_not_an_error(
+    client, ib, logs
+):
+    # ib_async marks the order Cancelled on any IB error code it doesn't list
+    # as a warning, although the order is still live and then fills
+    ib.hold("AAPL", 10, con_id=265598)
+    place = ib.placeOrder
+    sales = []
+
+    def recording_place(contract, order):
+        trade = place(contract, order)
+        sales.append(trade)
+        return trade
+
+    ib.placeOrder = recording_place
+    await client.close_half_position(held("AAPL", 10))
+
+    [sale] = sales
+    sale.orderStatus.status = "Cancelled"
+    sale.statusEvent.emit(sale)
+    sale.orderStatus.filled = 5
+    sale.orderStatus.status = "Filled"
+    sale.statusEvent.emit(sale)
+    await asyncio.sleep(client.reject_grace * 3)
+
+    assert messages(logs, LogLevel.ERROR) == []

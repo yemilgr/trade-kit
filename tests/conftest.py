@@ -79,6 +79,7 @@ class FakeIB:
         self.openOrderEvent = Event()
         self.pnlEvent = Event()
         self.pnlSingleEvent = Event()
+        self.errorEvent = Event()
 
     # Connection
     async def connectAsync(self, host, port, clientId, timeout):
@@ -281,6 +282,9 @@ class FakeIB:
     def openTrades(self):
         return self.open_trades
 
+    def trades(self):
+        return self.open_trades
+
     def placeOrder(self, contract, order):
         resting = next(
             (
@@ -401,6 +405,7 @@ def client(ib, logs):
     client.quote_wait = 0
     client.greeks_wait = 0
     client.cancel_timeout = 0.2
+    client.reject_grace = 0.05
     client.account = Account(
         account_id="DU1", cash_balance=10_000, net_liquidation=100_000
     )
