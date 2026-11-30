@@ -22,6 +22,7 @@ from textual.reactive import reactive
 from textual.screen import ModalScreen
 from textual import work
 
+from src.full_width_table import FullWidthDataTable
 from src.ib_config import ENV_FILE, IBConfig, config_dir
 from src.ib_client import IBClient
 from src.models import (
@@ -542,7 +543,7 @@ class TradingApp(App):
                 with Container(id="positions_panel", classes="panel"):
                     yield Static("POSITIONS", classes="panel_title")
                     # renderable: the selected row keeps its P&L color
-                    table = DataTable(
+                    table = FullWidthDataTable(
                         id="positions_table",
                         cursor_type="row",
                         cursor_foreground_priority="renderable",
@@ -554,14 +555,16 @@ class TradingApp(App):
                         "MKT VALUE",
                         "UNREALIZED(%)",
                         "REALIZED(%)",
-                        "STOP LOSS",
-                        "TAKE PROFIT",
+                        "SL",
+                        "TP",
                     )
                     yield table
 
                 with Container(id="orders_panel", classes="panel"):
                     yield Static("OPEN ORDERS", classes="panel_title")
-                    orders_table = DataTable(id="orders_table", cursor_type="row")
+                    orders_table = FullWidthDataTable(
+                        id="orders_table", cursor_type="row"
+                    )
                     orders_table.add_columns(
                         "SYMBOL", "SIDE", "QTY", "TYPE", "PRICE", "TIF", "STATUS"
                     )

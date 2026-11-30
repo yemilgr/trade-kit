@@ -88,7 +88,7 @@ async def test_pnl_is_split_into_unrealized_and_realized_columns(app):
         labels = [str(column.label) for column in table(app).ordered_columns]
         assert labels == [
             "SYMBOL", "QTY", "COST", "MKT VALUE", "UNREALIZED(%)", "REALIZED(%)",
-            "STOP LOSS", "TAKE PROFIT",
+            "SL", "TP",
         ]
 
 
