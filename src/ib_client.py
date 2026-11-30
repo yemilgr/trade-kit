@@ -401,6 +401,7 @@ class IBClient:
                     closed_commission=closed_commission,
                     multiplier=float(item.contract.multiplier or 1),
                 )
+                self._set_exits(position)
                 self.positions[position.con_id] = position
                 positions_list.append(position)
 
@@ -851,12 +852,7 @@ class IBClient:
             # target may have filled since, and once a contract is gone the
             # lookup falls back to another one with the same symbol: never
             # send another quantity, or on another contract.
-            if item.contract.conId != position.con_id:
-                change = "is no longer held"
-            elif item.position != position.quantity:
-                change = f"is now {item.position:,.0f}, not {position.quantity:,.0f}"
-            else:
-                change = None
+            change = self._position_change(item, position)
             if change:
                 self._log(
                     LogLevel.WARNING,
@@ -884,9 +880,7 @@ class IBClient:
             ]
             # A partly filled Open's legs already protect its filled part, but
             # they can't be told apart from the unfilled part's: refuse.
-            if any(
-                t.order.action != action and t.orderStatus.filled > 0 for t in resting
-            ):
+            if self._partly_filled_open(resting, action):
                 self._log(
                     LogLevel.WARNING,
                     f"{name} has a partly filled Open; Close Half not sent, "
@@ -990,12 +984,7 @@ class IBClient:
             if not item:
                 return False
             name = position.localSymbol or position.symbol
-            if item.contract.conId != position.con_id:
-                change = "is no longer held"
-            elif item.position != position.quantity:
-                change = f"is now {item.position:,.0f}, not {position.quantity:,.0f}"
-            else:
-                change = None
+            change = self._position_change(item, position)
             if change:
                 self._log(
                     LogLevel.WARNING,
@@ -1024,9 +1013,7 @@ class IBClient:
                 for t in self.ib.openTrades()
                 if t.contract.conId == item.contract.conId and self._manageable(t.order)
             ]
-            if any(
-                t.order.action != action and t.orderStatus.filled > 0 for t in resting
-            ):
+            if self._partly_filled_open(resting, action):
                 self._log(
                     LogLevel.WARNING,
                     f"{name} has a partly filled Open; break-even stop not sent, "
@@ -1090,6 +1077,299 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Failed to set break-even stop: {str(e)}")
             return False
 
+    def _set_exits(self, position: Position) -> bool:
+        """Set the position's stop and target prices from every working order
+        that would exit it, whoever placed it (the OPEN ORDERS rows).
+
+        Returns:
+            True if they changed.
+        """
+        long = position.quantity > 0
+        working = [
+            t
+            for t in self.ib.openTrades()
+            if t.contract.conId == position.con_id and not t.isDone()
+        ]
+        legs = self._active_legs(working, "SELL" if long else "BUY")
+        orders = [t.order for t in legs]
+        stops = {o.auxPrice for o in orders if o.orderType in ("STP", "STP LMT")}
+        targets = {o.lmtPrice for o in orders if o.orderType == "LMT"}
+        exits = (
+            tuple(sorted(stops, reverse=long)),
+            tuple(sorted(targets, reverse=not long)),
+            sum(o.orderType in ("TRAIL", "TRAIL LIMIT") for o in orders),
+        )
+        before = (
+            position.stop_prices,
+            position.target_prices,
+            position.trailing_stops,
+        )
+        position.stop_prices, position.target_prices, position.trailing_stops = exits
+        return exits != before
+
+    def resting_bracket_prices(
+        self, position: Position
+    ) -> tuple[Optional[float], Optional[float], bool]:
+        """The position's resting Stop Loss and Take Profit prices (the
+        tightest stop and the nearest target, None where none rests), and
+        whether its Brackets hold different prices."""
+        long = position.quantity > 0
+        legs = self._active_legs(
+            self._resting(position.con_id), "SELL" if long else "BUY"
+        )
+        stops = {t.order.auxPrice for t in legs if t.order.orderType == "STP"}
+        targets = {t.order.lmtPrice for t in legs if t.order.orderType == "LMT"}
+        stop = (max if long else min)(stops) if stops else None
+        target = (min if long else max)(targets) if targets else None
+        return stop, target, len(stops) > 1 or len(targets) > 1
+
+    async def set_bracket(
+        self,
+        position: Position,
+        stop_price: Optional[float] = None,
+        target_price: Optional[float] = None,
+    ) -> bool:
+        """Set the Stop Loss and/or Take Profit prices of a held position.
+
+        Resting legs are moved, and what they don't cover gets a new OCA pair.
+        When a Bracket lacks a leg that was asked for, all legs are cancelled
+        and replaced by one pair: IB can't add a live order to an OCA group,
+        and two unlinked ones could both fill.
+
+        Args:
+            position: The Position to protect.
+            stop_price: New stop price; None leaves the stop as it is.
+            target_price: New target price; None leaves the target as it is.
+
+        Returns:
+            True if the legs now rest as asked.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return False
+
+        asked = {
+            order_type: round(price, 2)
+            for order_type, price in (("STP", stop_price), ("LMT", target_price))
+            if price is not None
+        }
+        if not asked or min(asked.values()) <= 0:
+            self._log(LogLevel.ERROR, "SL/TP prices must be positive; not sent")
+            return False
+
+        try:
+            item = await self._portfolio_item(position)
+            if not item:
+                return False
+            name = position.localSymbol or position.symbol
+            change = self._position_change(item, position)
+            if change:
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} {change}; SL/TP not sent, press t again",
+                )
+                return False
+
+            long = position.quantity > 0
+            action = "SELL" if long else "BUY"
+            if await self._refuse_if_outside_legs(item.contract, action, name, "SL/TP"):
+                return False
+
+            resting = self._resting(item.contract.conId)
+            if self._partly_filled_open(resting, action):
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} has a partly filled Open; SL/TP not sent, "
+                    "press t again once it fills or is cancelled",
+                )
+                return False
+
+            legs = self._active_legs(resting, action)
+            others = sorted({t.order.orderType for t in legs} - {"STP", "LMT"})
+            if others:
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} has {', '.join(others)} orders resting; SL/TP not "
+                    "sent, cancel them first",
+                )
+                return False
+
+            def price_of(order: IBOrder) -> float:
+                return order.auxPrice if order.orderType == "STP" else order.lmtPrice
+
+            # A price on the wrong side of the market would execute at once
+            changed = {
+                order_type: price
+                for order_type, price in asked.items()
+                if {price_of(t.order) for t in legs if t.order.orderType == order_type}
+                != {price}
+            }
+            if changed:
+                quote = await self.get_quote(item.contract)
+                market = (quote.mid_price if quote else 0.0) or item.marketPrice
+                if not market > 0:
+                    self._log(
+                        LogLevel.WARNING, f"No market price for {name}; SL/TP not sent"
+                    )
+                    return False
+                for order_type, price in changed.items():
+                    below = (order_type == "STP") == long
+                    if price >= market if below else price <= market:
+                        label = "Stop" if order_type == "STP" else "Take profit"
+                        self._log(
+                            LogLevel.WARNING,
+                            f"{label} ${price:.2f} on {name} must be "
+                            f"{'below' if below else 'above'} the market "
+                            f"(${market:.2f}); SL/TP not sent",
+                        )
+                        return False
+
+            # Prices for new legs: what was asked, else what rests now
+            stop, target, _ = self.resting_bracket_prices(position)
+            stop = asked.get("STP", stop)
+            target = asked.get("LMT", target)
+            size = abs(int(position.quantity))
+            brackets = list(self._group_legs(legs).values())
+
+            if any(
+                not asked.keys() <= {t.order.orderType for t in bracket}
+                for bracket in brackets
+            ):
+                filled_before = [leg.orderStatus.filled for leg in legs]
+                for leg in legs:
+                    self.ib.cancelOrder(leg.order)
+                    self._log(
+                        LogLevel.INFO,
+                        f"Cancelling {leg.order.orderType} [{leg.order.orderId}] "
+                        f"on {name}",
+                    )
+                confirmed = await self._wait_until_done(legs, self.cancel_timeout)
+                if any(
+                    leg.orderStatus.filled > before
+                    for leg, before in zip(legs, filled_before)
+                ):
+                    self._log(
+                        LogLevel.ERROR,
+                        f"An SL/TP on {name} filled while being replaced; new SL/TP "
+                        "not sent, check the position and its SL/TP",
+                    )
+                    return False
+                if not confirmed:
+                    self._log(
+                        LogLevel.ERROR,
+                        f"IB did not confirm cancelling the SL/TP on {name}; new SL/TP "
+                        "not sent, check the position and its SL/TP",
+                    )
+                    return False
+                self._place_exit_legs(item.contract, action, size, stop, target, name)
+                return True
+
+            moves = [
+                (leg, asked[leg.order.orderType])
+                for leg in legs
+                if leg.order.orderType in asked
+                and price_of(leg.order) != asked[leg.order.orderType]
+            ]
+            for leg, price in moves:
+                # IB confirms a modify by updating the resting trade's order,
+                # so the change goes out on a copy.
+                moved = copy.copy(leg.order)
+                if moved.orderType == "STP":
+                    moved.auxPrice = price
+                else:
+                    moved.lmtPrice = price
+                moved.transmit = True  # SL legs were placed untransmitted
+                self.ib.placeOrder(leg.contract, moved)
+                self._log(
+                    LogLevel.INFO,
+                    f"Moving {moved.orderType} [{moved.orderId}] on {name} "
+                    f"to ${price:.2f}",
+                )
+            if not await self._wait_until(
+                lambda: all(price_of(leg.order) == price for leg, price in moves),
+                self.cancel_timeout,
+            ):
+                self._log(
+                    LogLevel.ERROR,
+                    f"IB did not confirm moving the SL/TP on {name}; the previous "
+                    "prices may still rest",
+                )
+                return False
+
+            # An OCA pair covers its largest leg, not the sum of both
+            uncovered = size - sum(
+                max(int(leg.order.totalQuantity) for leg in bracket)
+                for bracket in brackets
+            )
+            if uncovered > 0:
+                self._place_exit_legs(
+                    item.contract, action, uncovered, stop, target, name
+                )
+            elif not moves:
+                self._log(LogLevel.INFO, f"{name} SL/TP already set so; nothing to do")
+            return True
+
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to set SL/TP: {str(e)}")
+            return False
+
+    def _place_exit_legs(
+        self,
+        contract,
+        action: str,
+        quantity: int,
+        stop_price: Optional[float],
+        target_price: Optional[float],
+        name: str,
+    ):
+        """Place a Stop Loss and/or Take Profit on a held position. Both make
+        one OCA group, where a partial fill of one reduces the other."""
+        legs: List[tuple[IBOrder, float]] = []
+        if stop_price is not None:
+            legs.append((StopOrder(action, quantity, stop_price), stop_price))
+        if target_price is not None:
+            legs.append((LimitOrder(action, quantity, target_price), target_price))
+        group = f"tk-{contract.conId}-{datetime.now():%Y%m%d%H%M%S%f}"
+        for order, price in legs:
+            order.orderId = self.ib.client.getReqId()
+            order.tif = "GTC"
+            if len(legs) > 1:
+                order.ocaGroup = group
+                order.ocaType = 2
+            self.ib.placeOrder(contract, order)
+            self._log(
+                LogLevel.INFO,
+                f"{order.orderType} [{order.orderId}]: {action} {quantity} "
+                f"{name} @ ${price:.2f}",
+            )
+
+    def _resting(self, con_id: int) -> List[Trade]:
+        """The working orders on a contract that trade-kit can manage."""
+        return [
+            t
+            for t in self.ib.openTrades()
+            if t.contract.conId == con_id
+            and not t.isDone()
+            and self._manageable(t.order)
+        ]
+
+    @staticmethod
+    def _position_change(item: PortfolioItem, position: Position) -> Optional[str]:
+        """How the held position differs from the one the trader confirmed,
+        or None when it doesn't."""
+        if item.contract.conId != position.con_id:
+            return "is no longer held"
+        if item.position != position.quantity:
+            return f"is now {item.position:,.0f}, not {position.quantity:,.0f}"
+        return None
+
+    @staticmethod
+    def _partly_filled_open(resting: List[Trade], action: str) -> bool:
+        """Whether an Open among the resting orders has partly filled."""
+        return any(
+            t.order.action != action and t.orderStatus.filled > 0 for t in resting
+        )
+
     def _manageable(self, order: IBOrder) -> bool:
         """Whether trade-kit may modify or cancel an order: one of its own,
         with an id. As client 0, manual TWS orders bound with negative ids
@@ -1130,12 +1410,29 @@ class IBClient:
         A leg whose parent still rests belongs to an Open that hasn't filled,
         and only covers that Open.
         """
-        resting_ids = {trade.order.orderId for trade in resting}
+        # Order ids are per client, and unbound TWS orders all have id 0,
+        # which is also the parentId of an order without a parent
+        resting_ids = {
+            (trade.order.clientId, trade.order.orderId)
+            for trade in resting
+            if trade.order.orderId != 0
+        }
         return [
             trade
             for trade in resting
-            if trade.order.action == action and trade.order.parentId not in resting_ids
+            if trade.order.action == action
+            and (trade.order.clientId, trade.order.parentId) not in resting_ids
         ]
+
+    @staticmethod
+    def _group_legs(legs: List[Trade]) -> Dict[int | str, List[Trade]]:
+        """Legs by Bracket: its Open, else their OCA group, else on their own."""
+        brackets: Dict[int | str, List[Trade]] = {}
+        for leg in legs:
+            order = leg.order
+            key = order.parentId or order.ocaGroup or order.orderId
+            brackets.setdefault(key, []).append(leg)
+        return brackets
 
     async def _shrink_bracket_legs(
         self, legs: List[Trade], remaining: int, name: str
@@ -1150,11 +1447,7 @@ class IBClient:
         Returns:
             False if IB didn't confirm every change in time.
         """
-        brackets: Dict[int | str, List[Trade]] = {}
-        for leg in legs:
-            order = leg.order
-            key = order.parentId or order.ocaGroup or order.orderId
-            brackets.setdefault(key, []).append(leg)
+        brackets = self._group_legs(legs)
 
         def bracket_size(bracket: List[Trade]) -> int:
             return max(int(leg.order.totalQuantity) for leg in bracket)
@@ -1719,9 +2012,16 @@ class IBClient:
         self._log(level, f"IB {code} on order [{req_id}] {name}: {text}")
 
     def _on_order_status(self, trade: Trade, *_):
-        """Callback for order events (new, open, status): refresh the panel."""
+        """Callback for order events (new, open, status): refresh the orders
+        panel, and the positions' SL/TP when they changed."""
         self._log(LogLevel.DEBUG, "Order status update received")
         self._emit_orders()
+        try:
+            changed = [self._set_exits(p) for p in self.positions.values()]
+            if any(changed) and self.on_positions_update:
+                self.on_positions_update(list(self.positions.values()))
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Error processing order status: {str(e)}")
 
     async def cancel_order(self, order_id: int) -> bool:
         """Cancel a working order by id. Refuses (WARNING) one trade-kit can't

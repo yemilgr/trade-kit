@@ -304,6 +304,7 @@ class FakeIB:
                     setattr, resting.order, "totalQuantity", order.totalQuantity
                 )
                 loop.call_soon(setattr, resting.order, "auxPrice", order.auxPrice)
+                loop.call_soon(setattr, resting.order, "lmtPrice", order.lmtPrice)
             return resting
         self.events.append(("place", contract, order))
         return Trade(

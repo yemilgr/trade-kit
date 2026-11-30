@@ -1,9 +1,29 @@
 """Data models for the trading TUI application."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Optional
+
+
+# OCC local symbol: root padded with spaces, yymmdd, right, strike x 1000
+OCC_SYMBOL = re.compile(r"^(\S+)\s*(\d{6})([CP])(\d{8})$")
+
+
+def display_symbol(local_symbol: str) -> str:
+    """An option's local symbol as `QQQ 30 Nov 26 658 C`; anything else (a
+    stock) unchanged. For display only: IB is addressed by the local symbol."""
+    match = OCC_SYMBOL.match(local_symbol)
+    if not match:
+        return local_symbol
+    root, expiration, right, strike = match.groups()
+    try:
+        date = datetime.strptime(expiration, "%y%m%d")
+    except ValueError:
+        return local_symbol
+    price = f"{int(strike) / 1000:.3f}".rstrip("0").rstrip(".")
+    return f"{root} {date:%d %b %y} {price} {right}"
 
 
 class OrderType(Enum):
@@ -130,6 +150,12 @@ class Position:
     # Shares per contract (100 for an equity option, 1 for a stock): IB's
     # avg_cost is per contract
     multiplier: float = 1.0
+    # Prices of the resting orders that would exit the held position: distinct
+    # stops tightest first, take profits nearest first. A trailing stop has no
+    # price here (ib_async doesn't keep it current), only its count
+    stop_prices: tuple[float, ...] = ()
+    target_prices: tuple[float, ...] = ()
+    trailing_stops: int = 0
 
     @property
     def total_pnl(self) -> float:
@@ -182,6 +208,18 @@ class Position:
         if self.quantity > 0:
             return self.market_price > entry
         return self.market_price < entry
+
+    def bracket_prices(
+        self, sl_pct: float | None, tp_pct: float | None
+    ) -> tuple[float | None, float | None]:
+        """Default Stop Loss and Take Profit prices, those percentages away
+        from the entry price: below / above it for a Long, above / below for
+        a Short. None for a percentage that isn't set."""
+        sign = 1 if self.quantity > 0 else -1
+        entry = self.break_even_price()
+        stop = round(entry * (1 - sign * sl_pct / 100), 2) if sl_pct else None
+        target = round(entry * (1 + sign * tp_pct / 100), 2) if tp_pct else None
+        return stop, target
 
     def half_quantity(self) -> int:
         """What a Close Half sells: half the position, rounded up, so a

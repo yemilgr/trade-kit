@@ -87,7 +87,8 @@ async def test_pnl_is_split_into_unrealized_and_realized_columns(app):
         await pilot.pause()
         labels = [str(column.label) for column in table(app).ordered_columns]
         assert labels == [
-            "SYMBOL", "QTY", "COST", "MKT VALUE", "UNREALIZED(%)", "REALIZED(%)"
+            "SYMBOL", "QTY", "COST", "MKT VALUE", "UNREALIZED(%)", "REALIZED(%)",
+            "STOP LOSS", "TAKE PROFIT",
         ]
 
 
@@ -223,8 +224,8 @@ async def test_each_pnl_cell_is_colored_by_its_own_sign(app):
             ]
         )
         await pilot.pause()
-        assert colors(app, 1)[4:] == [RED, GREEN]
-        assert bold(app, 1) == [False] * 4 + [True, True]
+        assert colors(app, 1)[4:6] == [RED, GREEN]
+        assert bold(app, 1) == [False] * 4 + [True, True] + [False] * 2
 
 
 async def test_a_pnl_cell_at_zero_is_uncolored(app):

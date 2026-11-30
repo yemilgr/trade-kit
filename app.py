@@ -36,6 +36,7 @@ from src.models import (
     SignalAction,
     SignalFeedStatus,
     TradingMode,
+    display_symbol,
 )
 from src.telegram_config import TelegramConfig
 from src import telegram_feed
@@ -276,7 +277,7 @@ class ConfirmClosePositionScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         pos = self.position
-        symbol = pos.localSymbol or pos.symbol
+        symbol = display_symbol(pos.localSymbol or pos.symbol)
         qty = abs(pos.quantity)
         close_qty = qty if self.quantity is None else self.quantity
         direction = "LONG" if pos.quantity > 0 else "SHORT"
@@ -319,6 +320,132 @@ class ConfirmClosePositionScreen(ModalScreen[bool]):
         self.dismiss(False)
 
 
+class SetBracketScreen(ModalScreen[tuple[float | None, float | None] | None]):
+    """Modal dialog for a held position's Stop Loss and Take Profit prices.
+
+    Dismisses with (stop, target), None for a field left blank, or with None
+    when cancelled.
+    """
+
+    DEFAULT_CSS = """
+    SetBracketScreen {
+        align: center middle;
+        background: rgba(0, 0, 0, 0.85);
+    }
+    #bracket_dialog {
+        width: 44;
+        height: auto;
+        max-height: 100%;
+        overflow-y: auto;
+        border: solid #ff6600;
+        background: #0a0a0a;
+        padding: 1 2;
+    }
+    #bracket_title {
+        color: #ff6600;
+        text-style: bold;
+        text-align: center;
+        width: 100%;
+    }
+    #bracket_error {
+        color: #ff4444;
+    }
+    #bracket_buttons {
+        width: 100%;
+        height: auto;
+        align: center middle;
+    }
+    """
+
+    BINDINGS = [
+        ("escape", "dismiss_cancel", "Cancel"),
+        Binding("enter", "confirm_bracket", "Confirm", priority=True),
+    ]
+
+    def __init__(
+        self,
+        position: Position,
+        stop_price: float | None,
+        target_price: float | None,
+        mixed_prices: bool = False,
+    ):
+        super().__init__()
+        self.position = position
+        self.stop_price = stop_price
+        self.target_price = target_price
+        self.mixed_prices = mixed_prices  # its Brackets differ: confirming unifies
+
+    def compose(self) -> ComposeResult:
+        pos = self.position
+        symbol = display_symbol(pos.localSymbol or pos.symbol)
+        direction = "LONG" if pos.quantity > 0 else "SHORT"
+
+        def value(price: float | None) -> str:
+            return "" if price is None else f"{price:.2f}"
+
+        with Container(id="bracket_dialog"):
+            yield Static("-- STOP LOSS / TAKE PROFIT --", id="bracket_title")
+            yield Rule()
+            yield Label(f"SYMBOL:   {symbol}", classes="dialog_info")
+            yield Label(
+                f"POSITION: {direction} {abs(pos.quantity):,.0f}",
+                classes="dialog_info",
+            )
+            yield Label(
+                f"ENTRY:    {pos.break_even_price():,.2f}", classes="dialog_info"
+            )
+            yield Label(f"MARKET:   {pos.market_price:,.2f}", classes="dialog_info")
+            yield Label("STOP PRICE:", classes="input_label")
+            yield Input(
+                value(self.stop_price),
+                id="bracket_stop",
+                type="number",
+                placeholder="blank = unchanged",
+            )
+            yield Label("TAKE PROFIT:", classes="input_label")
+            yield Input(
+                value(self.target_price),
+                id="bracket_target",
+                type="number",
+                placeholder="blank = unchanged",
+            )
+            if self.mixed_prices:
+                yield Label("Brackets differ: confirming unifies them")
+            yield Label("", id="bracket_error")
+            with Horizontal(id="bracket_buttons"):
+                yield Button("SET SL/TP", variant="warning", id="bracket_confirm")
+                yield Button("CANCEL", id="bracket_cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "bracket_confirm":
+            self.action_confirm_bracket()
+        else:
+            self.dismiss(None)
+
+    def action_confirm_bracket(self) -> None:
+        prices: list[float | None] = []
+        for field in ("#bracket_stop", "#bracket_target"):
+            raw = self.query_one(field, Input).value.strip()
+            try:
+                price = float(raw) if raw else None
+            except ValueError:
+                price = 0.0
+            if price is not None and not price > 0:
+                self.show_error("Prices must be positive numbers")
+                return
+            prices.append(price)
+        if prices == [None, None]:
+            self.show_error("Enter a stop and/or a take profit")
+            return
+        self.dismiss((prices[0], prices[1]))
+
+    def show_error(self, message: str) -> None:
+        self.query_one("#bracket_error", Label).update(message)
+
+    def action_dismiss_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class TradingApp(App):
     """Trading TUI application."""
 
@@ -336,6 +463,7 @@ class TradingApp(App):
         ("h", "close_half", "Close Half"),
         ("space", "close_half", "Close Half"),
         ("b", "break_even", "Break Even"),
+        ("t", "set_bracket", "SL/TP"),
         ("space", "cancel_order", "Cancel Order"),
         # ("d", "close_all", "Close All"),
         # One m, two labels: check_action() hides the one that doesn't apply
@@ -426,6 +554,8 @@ class TradingApp(App):
                         "MKT VALUE",
                         "UNREALIZED(%)",
                         "REALIZED(%)",
+                        "STOP LOSS",
+                        "TAKE PROFIT",
                     )
                     yield table
 
@@ -629,10 +759,22 @@ class TradingApp(App):
         return Text(text, style=f"bold {TradingApp.pnl_color(pnl)}")
 
     @staticmethod
+    def exit_cell(prices: tuple[float, ...], trailing: int = 0) -> Text:
+        """The first price and how many more exits rest (`95.00 +1`), TRAIL
+        for trailing stops alone, or -- with none."""
+        if prices:
+            text, more = f"{prices[0]:,.2f}", len(prices) - 1 + trailing
+        elif trailing:
+            text, more = "TRAIL", trailing - 1
+        else:
+            return Text("--")
+        return Text(f"{text} +{more}" if more else text)
+
+    @staticmethod
     def position_cells(pos: Position) -> list[Text]:
         # Only the P&L cells are colored; the descriptive ones stay plain
         values = (
-            pos.localSymbol or pos.symbol,
+            display_symbol(pos.localSymbol or pos.symbol),
             f"{pos.quantity:,.0f}",
             f"{pos.avg_cost * pos.quantity:.2f}",
             f"{pos.market_value:,.2f}",
@@ -647,6 +789,8 @@ class TradingApp(App):
             *(Text(value) for value in values),
             TradingApp.pnl_cell(pos.unrealized_pnl, pos.unrealized_pnl_percentage()),
             realized,
+            TradingApp.exit_cell(pos.stop_prices, pos.trailing_stops),
+            TradingApp.exit_cell(pos.target_prices),
         ]
 
     @staticmethod
@@ -681,7 +825,7 @@ class TradingApp(App):
         table = self.query_one("#orders_table", DataTable)
         rows = {
             str(order.order_id): [
-                Text(order.symbol),
+                Text(display_symbol(order.symbol)),
                 Text(
                     order.side.value,
                     style="bold green" if order.side == OrderSide.BUY else "bold red",
@@ -831,6 +975,25 @@ class TradingApp(App):
         if await self.push_screen_wait(screen):
             await self.client.set_break_even_stop(position)
 
+    @work(exclusive=True)
+    async def action_set_bracket(self):
+        position = self.selected_position()
+        if not position:
+            return
+        stop, target, mixed = self.client.resting_bracket_prices(position)
+        default_stop, default_target = position.bracket_prices(
+            self.config.sl_percent(), self.config.tp_percent()
+        )
+        screen = SetBracketScreen(
+            position,
+            default_stop if stop is None else stop,
+            default_target if target is None else target,
+            mixed,
+        )
+        prices = await self.push_screen_wait(screen)
+        if prices:
+            await self.client.set_bracket(position, *prices)
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         # A hidden action also passes its key on to the next binding for it
         if action == "maximize_positions":
@@ -841,7 +1004,7 @@ class TradingApp(App):
         on_orders = getattr(self.focused, "id", None) == "orders_table"
         if action == "cancel_order":
             return on_orders
-        if action in ("close_position", "close_half", "break_even"):
+        if action in ("close_position", "close_half", "break_even", "set_bracket"):
             return not on_orders
         return True
 

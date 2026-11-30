@@ -49,7 +49,7 @@ _Avoid_: Session budget, allocation
 The quantity derived from the Budget when the trader leaves quantity blank: as many whole shares or contracts as the Budget can pay for at the entry price.
 
 **Bracket**:
-An Open bundled with its protective Stop Loss and/or Take Profit, which sit on the opposite side of the position (above the entry for a Short's stop, below it for a Long's).
+An Open bundled with its protective Stop Loss and/or Take Profit, which sit on the opposite side of the position (above the entry for a Short's stop, below it for a Long's). A Stop Loss and Take Profit set on a position already held are its Bracket too. Setting or moving them never adds risk to the position's size, and a blank price leaves that leg as it is.
 _Avoid_: OCO, attached orders
 
 **Break-Even Stop**:

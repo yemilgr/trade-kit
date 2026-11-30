@@ -93,6 +93,7 @@ uv run app.py
    - Enter the symbol; leave quantity blank to size the trade from `ORDER_BUDGET_PERCENT`
    - SL/TP brackets follow `ORDER_SL_PERCENT` / `ORDER_TP_PERCENT` (inverted for shorts)
 6. **Close Positions**: select a row and press `x` / Enter (its SL/TP are cancelled first).
+7. **Set SL/TP**: select a row and press `t` to set or move its stop loss and take profit prices.
 
 ## Safety Features
 
