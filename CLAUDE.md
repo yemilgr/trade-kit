@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-A terminal UI application for Interactive Brokers trading, built with [Textual](https://textual.textualize.io/) and [ib_async](https://ib-async.readthedocs.io/). Supports stocks and options (including bracket orders with SL/TP). Optionally reads trade Signals from Telegram chats ([Telethon](https://docs.telethon.dev/) + Jev classifier on TypeSafe). Requires Python 3.12+.
+A terminal UI application for Interactive Brokers trading, built with [Textual](https://textual.textualize.io/) and [ib_async](https://ib-async.readthedocs.io/). Supports stocks and options (including bracket orders with SL/TP). Optionally reads trade Signals from Telegram chats ([Telethon](https://docs.telethon.dev/) + Jev classifier on TypeSafe); that Signal feed is currently switched off (see Signal flow). Requires Python 3.12+.
 
 ## Setup & Running
 
@@ -35,7 +35,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `OPT_MIN_VOLUME` | `500` | Minimum contract volume for option selection (~1000 for index 0DTE) |
 | `OPT_MIN_DELTA` | `0.25` | Minimum \|delta\| for option selection; scores 0 on the delta component |
 | `OPT_TARGET_DELTA` | `0.40` | \|delta\| that scores best. Both deltas fall back to defaults unless `0 < OPT_MIN_DELTA < OPT_TARGET_DELTA < 1` |
-| `TG_API_ID` / `TG_API_HASH` | *(unset)* | Telegram API credentials. Unset = Signals panel DISABLED |
+| `TG_API_ID` / `TG_API_HASH` | *(unset)* | Telegram API credentials. Unset = Signal feed DISABLED. No `TG_*`, classifier or notify setting affects the app while the feed is switched off |
 | `TG_CHATS` | *(unset)* | Comma-separated Watched Chat IDs/usernames. Empty = DISABLED (never listens to all chats) |
 | `TG_SESSION` | `telegram.session` | Telethon session file; relative paths resolve next to the loaded `.env` |
 | `TYPESAFE_API_KEY` | *(unset)* | Jev classifier key (also `TYPESAFE_DEFAULT_MODEL`). Unset = DISABLED |
@@ -87,6 +87,8 @@ IB only lets an API client modify or cancel its own orders, plus manual TWS orde
 
 ### Signal flow
 
+**Switched off**: `TradingApp.signal_feed_enabled` is `False`, so `compose()` mounts no `signals_panel` and `on_mount` never starts the feed (no connection, classification or toast). The implementation and the `--telegram-*` CLI flags are kept; set it to `True` to bring both back. The flow below is what then runs.
+
 Ported from the `tradeul-feed-reader` repo (trade-kit is now the maintained copy). `on_mount` → `start_signal_feed()` (`@work(group="telegram")`, so it doesn't cancel the IB workers) → `TelegramFeed.start()`. Each new Watched Chat message → `handle_message()` → `Signal` → `TradingApp.on_signal()` (Signals panel, newest first, last 200) + desktop toast; Signals stay out of the activity log, `other` is logged at DEBUG. Signals are information only: they never place or prefill orders. Telethon reconnects on its own; `r` reconnects IB only.
 
 ### Connection
@@ -118,8 +120,8 @@ main_container
     orders_panel     ← DataTable of OPEN ORDERS, one row per working order (SYMBOL SIDE QTY TYPE PRICE TIF STATUS);
                        IBClient pushes a snapshot of ib.openTrades() on new/open/status events; x/space cancel the selected one
   right_col
-    log_panel        ← activity log, newest first (last 200); title pinned, lines scroll
-    signals_panel    ← Telegram Signals, newest first; title shows SignalFeedStatus
+    log_panel        ← activity log, full height, newest first (last 200); title pinned, lines scroll
+                       (signals_panel mounts under it only with signal_feed_enabled; see Signal flow)
 Footer             ← key binding hints
 ```
 
@@ -133,12 +135,12 @@ Footer             ← key binding hints
 | `p` | Buy put option (opens modal) |
 | `l` | Open long stock (opens modal; blank quantity = sized from budget) |
 | `s` | Open short stock (opens modal; blank quantity = sized from budget) |
-| `x` / `space` (orders table focused) | Cancel the selected open order (`IBClient.cancel_order()`; refuses orders placed outside trade-kit). Tab alternates between the positions and orders tables only (log and Signals aren't focusable) |
+| `x` / `space` (orders table focused) | Cancel the selected open order (`IBClient.cancel_order()`; refuses orders placed outside trade-kit). Tab alternates between the positions and orders tables only (the log isn't focusable) |
 | `x` / `Enter` | Close selected position (cancels its SL/TP first; refuses while SL/TP placed outside trade-kit rest on it) |
 | `h` / `space` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
 | `b` | Break-even stop for the selected position: moves its SL to the entry price (or places one if none rests); only while in profit, never lowers a stop (`IBClient.set_break_even_stop()`; refuses while SL/TP placed outside trade-kit rest on it) |
 | `t` | Set the selected position's Stop Loss / Take Profit prices (opens modal; `IBClient.set_bracket()`; refuses while SL/TP placed outside trade-kit rest on it) |
-| `m` | Maximize the positions table (orders, log and signals hide; status and account bars stay); `m` again or `Escape` restores |
+| `m` | Maximize the positions table (orders and log hide; status and account bars stay); `m` again or `Escape` restores |
 | `r` | Reconnect to IB |
 | `ctrl+c` | Clear activity log |
 | `q` | Quit |

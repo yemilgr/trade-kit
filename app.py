@@ -478,6 +478,10 @@ class TradingApp(App):
     # trading from the maximized table
     positions_maximized = reactive(False, init=False, bindings=True)
 
+    # The Telegram Signal feed is switched off: no Signals panel and no
+    # connection. Set to True to bring both back.
+    signal_feed_enabled = False
+
     def __init__(self):
         super().__init__()
         self.config = IBConfig.from_env()
@@ -537,7 +541,7 @@ class TradingApp(App):
                     classes="metric_value status_disconnected",
                 )
 
-        # Main content: left (positions + orders) | right (log over signals)
+        # Main content: left (positions + orders) | right (activity log)
         with Horizontal(id="main_container"):
             with Vertical(id="left_col"):
                 with Container(id="positions_panel", classes="panel"):
@@ -576,14 +580,15 @@ class TradingApp(App):
                     with ScrollableContainer(id="logs_scroll", can_focus=False):
                         yield Static("", id="logs_content")
 
-                with Container(id="signals_panel", classes="panel"):
-                    yield Static(
-                        self.signals_title(self.feed.status),
-                        id="signals_title",
-                        classes="panel_title",
-                    )
-                    with ScrollableContainer(id="signals_scroll", can_focus=False):
-                        yield Static("", id="signals_content")
+                if self.signal_feed_enabled:
+                    with Container(id="signals_panel", classes="panel"):
+                        yield Static(
+                            self.signals_title(self.feed.status),
+                            id="signals_title",
+                            classes="panel_title",
+                        )
+                        with ScrollableContainer(id="signals_scroll", can_focus=False):
+                            yield Static("", id="signals_content")
 
         yield Footer()
 
@@ -592,7 +597,8 @@ class TradingApp(App):
         self.update_clock()
         self.log_config_source()
         self.connect_to_ib()
-        self.start_signal_feed()
+        if self.signal_feed_enabled:
+            self.start_signal_feed()
 
     def log_config_source(self):
         if ENV_FILE:
