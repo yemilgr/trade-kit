@@ -1313,6 +1313,158 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Failed to set SL/TP: {str(e)}")
             return False
 
+    async def set_trailing_stop(
+        self,
+        position: Position,
+        amount: Optional[float] = None,
+        percent: Optional[float] = None,
+    ) -> bool:
+        """Replace a held position's Stop Loss with a trailing stop.
+
+        The trailing distance is a fixed `amount` or a `percent` of the price.
+        A resting Take Profit is kept: IB can't add a live order to an OCA
+        group, so every active leg is cancelled and, once IB confirms with
+        nothing filled, replaced by the trailing stop and the same target.
+
+        Args:
+            position: The Position to protect.
+            amount: Trailing distance in price units.
+            percent: Trailing distance as a percent of the price (0-100).
+
+        Returns:
+            True if the trailing stop now rests as asked.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return False
+
+        if (amount is None) == (percent is None):
+            self._log(LogLevel.ERROR, "Give a trailing amount or percent; not sent")
+            return False
+        distance = round(amount if amount is not None else percent, 2)
+        if not distance > 0 or (percent is not None and distance >= 100):
+            self._log(LogLevel.ERROR, "Invalid trailing distance; not sent")
+            return False
+
+        try:
+            item = await self._portfolio_item(position)
+            if not item:
+                return False
+            name = position.localSymbol or position.symbol
+            change = self._position_change(item, position)
+            if change:
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} {change}; trailing stop not sent, press T again",
+                )
+                return False
+
+            long = position.quantity > 0
+            action = "SELL" if long else "BUY"
+            if await self._refuse_if_outside_legs(
+                item.contract, action, name, "Trailing stop"
+            ):
+                return False
+
+            resting = self._resting(item.contract.conId)
+            if self._partly_filled_open(resting, action):
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} has a partly filled Open; trailing stop not sent, "
+                    "press T again once it fills or is cancelled",
+                )
+                return False
+
+            legs = self._active_legs(resting, action)
+            others = sorted({t.order.orderType for t in legs} - {"STP", "LMT", "TRAIL"})
+            if others:
+                self._log(
+                    LogLevel.WARNING,
+                    f"{name} has {', '.join(others)} orders resting; trailing "
+                    "stop not sent, cancel them first",
+                )
+                return False
+
+            def trail_of(order: IBOrder) -> float:
+                return order.trailingPercent if percent is not None else order.auxPrice
+
+            trails = [t for t in legs if t.order.orderType == "TRAIL"]
+            only_trail = all(t.order.orderType in ("TRAIL", "LMT") for t in legs)
+            if (
+                trails
+                and only_trail
+                and all(
+                    trail_of(t.order) == distance
+                    and (t.order.trailingPercent != UNSET_DOUBLE) == (percent is not None)
+                    for t in trails
+                )
+            ):
+                self._log(
+                    LogLevel.INFO, f"{name} trailing stop already set so; nothing to do"
+                )
+                return True
+
+            _, target, _ = self.resting_bracket_prices(position)
+            size = abs(int(position.quantity))
+
+            if legs:
+                filled_before = [leg.orderStatus.filled for leg in legs]
+                for leg in legs:
+                    self.ib.cancelOrder(leg.order)
+                    self._log(
+                        LogLevel.INFO,
+                        f"Cancelling {leg.order.orderType} [{leg.order.orderId}] "
+                        f"on {name}",
+                    )
+                confirmed = await self._wait_until_done(legs, self.cancel_timeout)
+                if any(
+                    leg.orderStatus.filled > before
+                    for leg, before in zip(legs, filled_before)
+                ):
+                    self._log(
+                        LogLevel.ERROR,
+                        f"An SL/TP on {name} filled while being replaced; trailing "
+                        "stop not sent, check the position and its SL/TP",
+                    )
+                    return False
+                if not confirmed:
+                    self._log(
+                        LogLevel.ERROR,
+                        f"IB did not confirm cancelling the SL/TP on {name}; "
+                        "trailing stop not sent, check the position and its SL/TP",
+                    )
+                    return False
+
+            trail = IBOrder(
+                orderType="TRAIL", action=action, totalQuantity=size, tif="GTC"
+            )
+            if percent is not None:
+                trail.trailingPercent = distance
+            else:
+                trail.auxPrice = distance
+            orders = [trail]
+            if target is not None:
+                orders.append(LimitOrder(action, size, target, tif="GTC"))
+            group = f"tk-{item.contract.conId}-{datetime.now():%Y%m%d%H%M%S%f}"
+            for order in orders:
+                order.orderId = self.ib.client.getReqId()
+                order.tif = "GTC"
+                if len(orders) > 1:
+                    order.ocaGroup = group
+                    order.ocaType = 2
+                self.ib.placeOrder(item.contract, order)
+            unit = f"{distance:g}%" if percent is not None else f"${distance:.2f}"
+            self._log(
+                LogLevel.INFO,
+                f"TRAIL [{trail.orderId}]: {action} {size} {name} trailing {unit}"
+                + (f", TP @ ${target:.2f}" if target is not None else ""),
+            )
+            return True
+
+        except Exception as e:
+            self._log(LogLevel.ERROR, f"Failed to set trailing stop: {str(e)}")
+            return False
+
     def _place_exit_legs(
         self,
         contract,

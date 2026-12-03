@@ -16,6 +16,8 @@ from textual.widgets import (
     Static,
     DataTable,
     Rule,
+    RadioButton,
+    RadioSet,
 )
 from textual.binding import Binding
 from textual.reactive import reactive
@@ -447,6 +449,103 @@ class SetBracketScreen(ModalScreen[tuple[float | None, float | None] | None]):
         self.dismiss(None)
 
 
+class SetTrailScreen(ModalScreen[tuple[str, float] | None]):
+    """Modal dialog for a held position's trailing stop distance.
+
+    Dismisses with ("percent" | "amount", distance), or None when cancelled.
+    """
+
+    DEFAULT_CSS = """
+    SetTrailScreen {
+        align: center middle;
+        background: rgba(0, 0, 0, 0.85);
+    }
+    #trail_dialog {
+        width: 44;
+        height: auto;
+        max-height: 100%;
+        overflow-y: auto;
+        border: solid #ff6600;
+        background: #0a0a0a;
+        padding: 1 2;
+    }
+    #trail_title {
+        color: #ff6600;
+        text-style: bold;
+        text-align: center;
+        width: 100%;
+    }
+    #trail_error {
+        color: #ff4444;
+    }
+    #trail_buttons {
+        width: 100%;
+        height: auto;
+        align: center middle;
+    }
+    """
+
+    BINDINGS = [
+        ("escape", "dismiss_cancel", "Cancel"),
+        Binding("enter", "confirm_trail", "Confirm", priority=True),
+    ]
+
+    def __init__(self, position: Position, percent: float | None = None):
+        super().__init__()
+        self.position = position
+        self.percent = percent
+
+    def compose(self) -> ComposeResult:
+        pos = self.position
+        symbol = display_symbol(pos.localSymbol or pos.symbol)
+        direction = "LONG" if pos.quantity > 0 else "SHORT"
+        with Container(id="trail_dialog"):
+            yield Static("-- TRAILING STOP --", id="trail_title")
+            yield Rule()
+            yield Label(f"SYMBOL:   {symbol}", classes="dialog_info")
+            yield Label(
+                f"POSITION: {direction} {abs(pos.quantity):,.0f}",
+                classes="dialog_info",
+            )
+            yield Label(f"MARKET:   {pos.market_price:,.2f}", classes="dialog_info")
+            yield Label("DISTANCE:", classes="input_label")
+            yield Input(
+                "" if self.percent is None else f"{self.percent:g}",
+                id="trail_distance",
+                type="number",
+            )
+            with RadioSet(id="trail_unit"):
+                yield RadioButton("% of price", value=True, id="trail_percent")
+                yield RadioButton("$ amount", id="trail_amount")
+            yield Label("", id="trail_error")
+            with Horizontal(id="trail_buttons"):
+                yield Button("SET TRAIL", variant="warning", id="trail_confirm")
+                yield Button("CANCEL", id="trail_cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "trail_confirm":
+            self.action_confirm_trail()
+        else:
+            self.dismiss(None)
+
+    def action_confirm_trail(self) -> None:
+        raw = self.query_one("#trail_distance", Input).value.strip()
+        try:
+            distance = float(raw)
+        except ValueError:
+            distance = 0.0
+        percent = self.query_one("#trail_percent", RadioButton).value
+        if not distance > 0 or (percent and distance >= 100):
+            self.query_one("#trail_error", Label).update(
+                "Enter a distance > 0 (below 100 for %)"
+            )
+            return
+        self.dismiss(("percent" if percent else "amount", distance))
+
+    def action_dismiss_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class TradingApp(App):
     """Trading TUI application."""
 
@@ -465,6 +564,7 @@ class TradingApp(App):
         ("space", "close_half", "Close Half"),
         ("b", "break_even", "Break Even"),
         ("t", "set_bracket", "SL/TP"),
+        ("T", "set_trailing_stop", "Trail"),
         ("space", "cancel_order", "Cancel Order"),
         # ("d", "close_all", "Close All"),
         # One m, two labels: check_action() hides the one that doesn't apply
@@ -1003,6 +1103,21 @@ class TradingApp(App):
         if prices:
             await self.client.set_bracket(position, *prices)
 
+    @work(exclusive=True)
+    async def action_set_trailing_stop(self):
+        position = self.selected_position()
+        if not position:
+            return
+        choice = await self.push_screen_wait(
+            SetTrailScreen(position, self.config.sl_percent())
+        )
+        if choice:
+            unit, distance = choice
+            await self.client.set_trailing_stop(
+                position,
+                **({"percent": distance} if unit == "percent" else {"amount": distance}),
+            )
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         # A hidden action also passes its key on to the next binding for it
         if action == "maximize_positions":
@@ -1013,7 +1128,13 @@ class TradingApp(App):
         on_orders = getattr(self.focused, "id", None) == "orders_table"
         if action == "cancel_order":
             return on_orders
-        if action in ("close_position", "close_half", "break_even", "set_bracket"):
+        if action in (
+            "close_position",
+            "close_half",
+            "break_even",
+            "set_bracket",
+            "set_trailing_stop",
+        ):
             return not on_orders
         return True
 

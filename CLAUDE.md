@@ -81,6 +81,10 @@ Real environment variables always override the file. The activity log shows whic
 
 `action_set_bracket` → `SetBracketScreen`, prefilled per field with the resting price (`resting_bracket_prices()`: tightest stop, nearest target, with a note when Brackets differ), else `Position.bracket_prices()` (`ORDER_SL_PERCENT` / `ORDER_TP_PERCENT` from the entry price) → `IBClient.set_bracket()`; a blank field leaves that leg alone. Sends nothing (WARNING) on the same grounds as break even (position changed, outside orders, partly filled Open), while an active leg is neither `STP` nor `LMT`, or when a new price is on the wrong side of the market (`get_quote()` mid, else the portfolio's market price). Brackets that have every leg asked for are repriced in place, and any size they don't cover gets a new pair. If one lacks a leg (e.g. a lone break-even stop and a target is added), all active legs are cancelled and, once IB confirms with nothing filled, replaced by one pair for the whole position: IB can't add a live order to an OCA group, so the position is briefly unprotected. New pairs (`_place_exit_legs()`) are GTC, share an `ocaGroup` and use `ocaType=2`.
 
+### Set trailing stop flow
+
+`action_set_trailing_stop` (`T`) → `SetTrailScreen` (distance as `%` of price or `$` amount; `%` prefilled with `ORDER_SL_PERCENT`) → `IBClient.set_trailing_stop()`: refuses on the same grounds as Set SL/TP (position changed, outside orders, partly filled Open, an active leg that is not `STP`/`LMT`/`TRAIL`) and sends nothing when the same trail already rests. It replaces the SL: IB can't add a live order to an OCA group, so every active leg is cancelled and, once IB confirms with nothing filled, a `TRAIL` (`trailingPercent` or `auxPrice`) for the whole position is placed with the resting target (if any) in a new GTC OCA group (`ocaType=2`). The position is briefly unprotected. The SL column shows `TRAIL` for it.
+
 ### Orders placed outside trade-kit
 
 IB only lets an API client modify or cancel its own orders, plus manual TWS orders when it is client 0 and TWS binds them (negative ids). `IBClient._manageable()` is that rule: `order.clientId == config.client_id and order.orderId != 0`. Closing never touches anything else; `_refuse_if_outside_legs()` snapshots every client's orders (`reqAllOpenOrdersAsync()`) and refuses `x`/`h`/`b`/`t` with a WARNING while a closing-side one it can't manage rests on the position — selling on top of it sells more than is held (IB rejects it for options as naked; for shares the stop left behind reverses the position).
@@ -140,6 +144,7 @@ Footer             ← key binding hints
 | `h` / `space` | Close Half of the selected position (rounded up; shrinks its SL/TP first) |
 | `b` | Break-even stop for the selected position: moves its SL to the entry price (or places one if none rests); only while in profit, never lowers a stop (`IBClient.set_break_even_stop()`; refuses while SL/TP placed outside trade-kit rest on it) |
 | `t` | Set the selected position's Stop Loss / Take Profit prices (opens modal; `IBClient.set_bracket()`; refuses while SL/TP placed outside trade-kit rest on it) |
+| `T` | Replace the selected position's Stop Loss with a trailing stop (opens modal: % or $ distance; keeps the Take Profit; `IBClient.set_trailing_stop()`; refuses while SL/TP placed outside trade-kit rest on it) |
 | `m` | Maximize the positions table (orders and log hide; status and account bars stay); `m` again or `Escape` restores |
 | `r` | Reconnect to IB |
 | `ctrl+c` | Clear activity log |
