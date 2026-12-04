@@ -46,7 +46,14 @@ The cash allotted to a single Open, a fixed percentage of the account's current 
 _Avoid_: Session budget, allocation
 
 **Auto Quantity**:
-The quantity derived from the Budget when the trader leaves quantity blank: as many whole shares or contracts as the Budget can pay for at the entry price.
+The quantity trade-kit works out when the trader leaves quantity blank: the Risk Quantity for a stock Open while a Risk is set, otherwise as many whole shares or contracts as the Budget can pay for at the entry price.
+
+**Risk**:
+What a single stock Open may lose if its Stop Loss is hit, a fixed percentage of net liquidation. Recomputed for every Open. While net liquidation is unknown or ≤ 0 there is no Risk, and an Open it would size is refused. Slippage and commissions are not counted.
+_Avoid_: R-unit, position risk
+
+**Risk Quantity**:
+The quantity derived from the Risk: as many whole shares as the Risk can pay for at the distance between the entry price and the stop, capped by what the Budget can pay for when a Budget is set. Needs a stop; without one the Open is refused.
 
 **Bracket**:
 An Open bundled with its protective Stop Loss and/or Take Profit, which sit on the opposite side of the position (above the entry for a Short's stop, below it for a Long's). A Stop Loss and Take Profit set on a position already held are its Bracket too. Setting or moving them never adds risk to the position's size, and a blank price leaves that leg as it is.

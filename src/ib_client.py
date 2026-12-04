@@ -626,7 +626,23 @@ class IBClient:
 
         action = direction.open_action
         budget = self.budget() or 0.0
-        if quantity is None and not budget:
+        by_risk = quantity is None and self.config.risk_percent() is not None
+        if by_risk:
+            refusal = self._risk_refusal()
+            if refusal:
+                self._log(
+                    LogLevel.WARNING,
+                    f"{refusal}; blocking new {direction.value} open on {symbol}",
+                )
+                return {}
+            if self.config.budget_percent() and not budget:
+                self._log(
+                    LogLevel.ERROR,
+                    "Quantity is blank and account cash is unavailable; "
+                    "order not sent",
+                )
+                return {}
+        elif quantity is None and not budget:
             reason = (
                 "account cash is unavailable"
                 if self.config.budget_percent()
@@ -667,6 +683,12 @@ class IBClient:
                 )
                 return {}
 
+            if by_risk:
+                quantity = self._risk_quantity(
+                    symbol, entry_price, stop_price, budget
+                )
+                if not quantity:
+                    return {}
             quantity = quantity or int(budget // entry_price)
             if quantity <= 0:
                 self._log(
@@ -2076,6 +2098,76 @@ class IBClient:
         if not pct or not self.account or self.account.cash_balance is None:
             return None
         return self.account.cash_balance * (pct / 100)
+
+    def risk(self) -> Optional[float]:
+        """What one Open may lose at its stop: ORDER_RISK_PERCENT of net liquidation.
+
+        Returns None when ORDER_RISK_PERCENT is off or net liquidation is
+        unknown or <= 0.
+        """
+        pct = self.config.risk_percent()
+        net_liquidation = self.account.net_liquidation if self.account else None
+        if not pct or net_liquidation is None or net_liquidation <= 0:
+            return None
+        return net_liquidation * (pct / 100)
+
+    def _risk_refusal(self) -> Optional[str]:
+        """Why the Risk can't size an Open (net liquidation unknown or <= 0)."""
+        if self.risk() is not None:
+            return None
+        net_liquidation = self.account.net_liquidation if self.account else None
+        why = (
+            "net liquidation is unavailable"
+            if net_liquidation is None
+            else f"net liquidation is {net_liquidation:.2f}"
+        )
+        return f"Risk can't be computed: {why}"
+
+    def _risk_quantity(
+        self,
+        symbol: str,
+        entry_price: float,
+        stop_price: Optional[float],
+        budget: float,
+    ) -> int:
+        """The Risk Quantity: floor(Risk / |entry - stop|), capped by the Budget
+        when ORDER_BUDGET_PERCENT is set. Logs the sizing, or a WARNING and 0
+        when there is no stop or the Risk can't pay for one share."""
+        risk = self.risk() or 0.0
+        pct = self.config.risk_percent()
+        if stop_price is None:
+            self._log(
+                LogLevel.WARNING,
+                f"{symbol}: Risk sizing needs a stop: enter a STOP PRICE or set "
+                "ORDER_SL_PERCENT; order not sent",
+            )
+            return 0
+        distance = round(abs(entry_price - stop_price), 4)
+        quantity = int(risk // distance)
+        if quantity <= 0:
+            self._log(
+                LogLevel.WARNING,
+                f"Risk ${risk:,.2f} ({pct:g}%) cannot pay for one share of "
+                f"{symbol} at ${distance:.2f} per share to the stop; order not sent",
+            )
+            return 0
+        line = (
+            f"Risk ${risk:,.2f} ({pct:g}%) / ${distance:.2f} per share "
+            f"= {quantity} sh"
+        )
+        if self.config.budget_percent():
+            cap = int(budget // entry_price)
+            if cap < quantity:
+                quantity = cap
+                line += f"; capped by Budget ${budget:,.2f} to {quantity} sh"
+        self._log(LogLevel.INFO, line)
+        if quantity <= 0:
+            self._log(
+                LogLevel.WARNING,
+                f"Budget ${budget:,.2f} cannot afford one share of {symbol} "
+                f"@ ${entry_price:.2f}; order not sent",
+            )
+        return quantity
 
     ### EVENTS ###
 

@@ -169,12 +169,19 @@ class ConfirmStockOrderScreen(
     ]
 
     def __init__(
-        self, direction: Direction, budget: float | None, budget_pct: int | None
+        self,
+        direction: Direction,
+        budget: float | None,
+        budget_pct: int | None,
+        risk: float | None = None,
+        risk_pct: float | None = None,
     ):
         super().__init__()
         self.direction = direction
         self.budget = budget
         self.budget_pct = budget_pct
+        self.risk = risk
+        self.risk_pct = risk_pct
 
     def compose(self) -> ComposeResult:
         if self.budget:
@@ -183,9 +190,20 @@ class ConfirmStockOrderScreen(
         elif self.budget_pct:
             budget_info = f"BUDGET: N/A ({self.budget_pct}%, no cash data)"
             placeholder = "e.g. 100"
+        elif self.risk_pct:
+            budget_info = "BUDGET: OFF (no cap)"
+            placeholder = "e.g. 100"
         else:
             budget_info = "BUDGET: OFF (quantity required)"
             placeholder = "e.g. 100"
+        if self.risk:
+            risk_info = f"RISK: ${self.risk:,.0f} ({self.risk_pct:g}%)"
+        elif self.risk_pct:
+            risk_info = f"RISK: N/A ({self.risk_pct:g}%, no net liq data)"
+        else:
+            risk_info = "RISK: OFF"
+        if self.risk_pct:
+            placeholder = "auto (risk)"
 
         with Container(id="confirm_stock_dialog"):
             yield Static(
@@ -199,6 +217,7 @@ class ConfirmStockOrderScreen(
             yield Label("STOP PRICE:", classes="input_label")
             yield Input(id="stock_stop", placeholder="optional", type="number")
             yield Label(budget_info, classes="dialog_info")
+            yield Label(risk_info, id="stock_risk", classes="dialog_info")
             yield Rule()
             with Horizontal(id="confirm_stock_buttons"):
                 variant = "success" if self.direction is Direction.LONG else "error"
@@ -1036,7 +1055,11 @@ class TradingApp(App):
     async def open_stock(self, direction: Direction):
         confirmed, symbol, quantity, stop_price = await self.push_screen_wait(
             ConfirmStockOrderScreen(
-                direction, self.client.budget(), self.config.budget_percent()
+                direction,
+                self.client.budget(),
+                self.config.budget_percent(),
+                self.client.risk(),
+                self.config.risk_percent(),
             )
         )
         if confirmed and symbol:

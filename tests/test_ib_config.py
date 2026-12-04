@@ -64,3 +64,21 @@ def test_unparsable_trade_settings_read_as_unset_instead_of_raising(
 
     assert config.sl_percent() is None
     assert config.number_of_strikes() == 20
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("1", 1.0), ("0.5", 0.5), ("0", None), ("-1", None), ("abc", None), ("", None)],
+)
+def test_risk_percent_reads_a_float_and_zero_or_less_is_off(
+    monkeypatch, value, expected
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", value)
+
+    assert IBConfig.risk_percent() == expected
+
+
+def test_risk_percent_is_off_when_unset(monkeypatch):
+    monkeypatch.delenv("ORDER_RISK_PERCENT", raising=False)
+
+    assert IBConfig.risk_percent() is None

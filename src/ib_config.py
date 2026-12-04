@@ -110,6 +110,17 @@ class IBConfig:
         return _env_number("ORDER_BUDGET_PERCENT", int)
 
     @classmethod
+    def risk_percent(cls) -> float | None:
+        """The Risk per Open (ORDER_RISK_PERCENT), as a % of net liquidation.
+
+        Returns:
+            float | None: The percentage, or None (Risk sizing off) when it is
+                unset, unparsable or <= 0.
+        """
+        pct = _env_number("ORDER_RISK_PERCENT", float)
+        return pct if pct and pct > 0 else None
+
+    @classmethod
     def daily_loss_percent(cls) -> int | None:
         """Load daily loss limit percentage (% of net liquidation) from env.
 
