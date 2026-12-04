@@ -1,7 +1,7 @@
 """ORDER_TP_R: a stock Open's Take Profit as a multiple of its stop distance."""
 
-from conftest import make_opt
-from src.models import Direction
+from conftest import make_opt, messages
+from src.models import Direction, LogLevel
 
 
 def legs(ib) -> dict:
@@ -113,3 +113,35 @@ async def test_option_opens_keep_the_percent_target(client, ib, monkeypatch):
     exits = legs(ib)
     assert exits["STP"].auxPrice == 0.51  # midpoint 1.02
     assert exits["LMT"].lmtPrice == 1.53  # 50% above, not 2R (2.04)
+
+
+async def test_r_target_is_measured_from_the_rounded_typed_stop(
+    client, ib, monkeypatch
+):
+    monkeypatch.setenv("ORDER_TP_R", "2")
+    ib.set_quote("AAPL", bid=199.9, ask=200.0)
+
+    await client.open_equity_position(
+        "AAPL", Direction.LONG, quantity=10, stop_price=198.004
+    )
+
+    exits = legs(ib)
+    assert exits["STP"].auxPrice == 198.0
+    assert exits["LMT"].lmtPrice == 204.0  # 2 × $2.00, not 2 × $1.996 (203.99)
+
+
+async def test_short_r_target_at_or_below_zero_is_refused(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_TP_R", "2")
+    ib.set_quote("XYZ", bid=5.0, ask=5.1)
+
+    trades = await client.open_equity_position(
+        "XYZ", Direction.SHORT, quantity=10, stop_price=8.0
+    )
+
+    assert trades == {}
+    assert ib.placed == []
+    [warning] = messages(logs, LogLevel.WARNING)
+    assert "target $-1.00" in warning
+    assert "order not sent" in warning

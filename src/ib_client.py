@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import math
 from collections import Counter
 from datetime import datetime
 from typing import Callable, Optional, List, Dict
@@ -95,6 +96,12 @@ def ledger_value(
 def to_float(value: Optional[str]) -> Optional[float]:
     """An account value as a number, None (unknown) if IB didn't send it."""
     return None if value is None else float(value)
+
+
+def whole_units(dollars: float, per_unit: float) -> int:
+    """How many whole units `dollars` pays for at `per_unit` each. The epsilon
+    keeps float division from dropping one (1000 // 0.1 is 9999)."""
+    return math.floor(dollars / per_unit + 1e-9)
 
 
 def is_set(value: float) -> bool:
@@ -618,6 +625,10 @@ class IBClient:
         if quantity is not None and quantity <= 0:
             self._log(LogLevel.ERROR, f"Quantity must be positive (got {quantity})")
             return {}
+        # Rounded to cents like the ORDER_SL_PERCENT stop, so the side check,
+        # the Risk Quantity and the ORDER_TP_R target all use the price placed.
+        if stop_price is not None:
+            stop_price = round(stop_price, 2)
         if stop_price is not None and stop_price <= 0:
             self._log(
                 LogLevel.ERROR, f"Stop price must be positive (got {stop_price:g})"
@@ -625,7 +636,8 @@ class IBClient:
             return {}
 
         action = direction.open_action
-        budget = self.budget() or 0.0
+        known_budget = self.budget()  # None while cash is unknown
+        budget = known_budget or 0.0
         by_risk = quantity is None and self.config.risk_percent() is not None
         if by_risk:
             refusal = self._risk_refusal()
@@ -635,11 +647,15 @@ class IBClient:
                     f"{refusal}; blocking new {direction.value} open on {symbol}",
                 )
                 return {}
-            if self.config.budget_percent() and not budget:
+            if self.config.budget_percent() and budget <= 0:
+                reason = (
+                    "account cash is unavailable"
+                    if known_budget is None
+                    else f"the Budget is ${budget:,.2f} "
+                    f"(cash ${self.account.cash_balance:,.2f})"
+                )
                 self._log(
-                    LogLevel.ERROR,
-                    "Quantity is blank and account cash is unavailable; "
-                    "order not sent",
+                    LogLevel.ERROR, f"Quantity is blank and {reason}; order not sent"
                 )
                 return {}
         elif quantity is None and not budget:
@@ -683,6 +699,22 @@ class IBClient:
                 )
                 return {}
 
+            # ORDER_TP_R puts the target that many stop distances away; with
+            # no stop (or it unset), None lets ORDER_TP_PERCENT apply.
+            tp_r = self.config.tp_r()
+            target_price = None
+            if tp_r and stop_price is not None:
+                distance = abs(entry_price - stop_price)
+                target_price = round(entry_price + sign * tp_r * distance, 2)
+                if target_price <= 0:
+                    self._log(
+                        LogLevel.WARNING,
+                        f"{symbol}: ORDER_TP_R target ${target_price:.2f} "
+                        f"({tp_r:g}R from entry ${entry_price:.2f}) is not a "
+                        "valid price; order not sent",
+                    )
+                    return {}
+
             if by_risk:
                 quantity = self._risk_quantity(
                     symbol, entry_price, stop_price, budget
@@ -697,14 +729,6 @@ class IBClient:
                     f"@ ${entry_price:.2f}; order not sent",
                 )
                 return {}
-
-            # ORDER_TP_R puts the target that many stop distances away; with
-            # no stop (or it unset), None lets ORDER_TP_PERCENT apply.
-            tp_r = self.config.tp_r()
-            target_price = None
-            if tp_r and stop_price is not None:
-                distance = abs(entry_price - stop_price)
-                target_price = round(entry_price + sign * tp_r * distance, 2)
 
             return self._place_bracket(
                 contract,
@@ -2139,9 +2163,10 @@ class IBClient:
         stop_price: Optional[float],
         budget: float,
     ) -> int:
-        """The Risk Quantity: floor(Risk / |entry - stop|), capped by the Budget
-        when ORDER_BUDGET_PERCENT is set. Logs the sizing, or a WARNING and 0
-        when there is no stop or the Risk can't pay for one share."""
+        """The Risk Quantity: floor(Risk / |entry - stop|), capped by the tighter
+        of the Budget (when ORDER_BUDGET_PERCENT is set) and buying power (when
+        IB sent it). Logs the sizing, or a WARNING and 0 when there is no stop,
+        the stop is too close to size from, or no share can be had."""
         risk = self.risk() or 0.0
         pct = self.config.risk_percent()
         if stop_price is None:
@@ -2152,7 +2177,14 @@ class IBClient:
             )
             return 0
         distance = round(abs(entry_price - stop_price), 4)
-        quantity = int(risk // distance)
+        if distance <= 0:
+            self._log(
+                LogLevel.WARNING,
+                f"{symbol}: stop ${stop_price:.2f} is too close to the entry "
+                f"${entry_price:.4f} to size from; order not sent",
+            )
+            return 0
+        quantity = whole_units(risk, distance)
         if quantity <= 0:
             self._log(
                 LogLevel.WARNING,
@@ -2164,17 +2196,27 @@ class IBClient:
             f"Risk ${risk:,.2f} ({pct:g}%) / ${distance:.2f} per share "
             f"= {quantity} sh"
         )
+        # Each cap as (name, dollars, shares); the tighter one applies.
+        caps = []
         if self.config.budget_percent():
-            cap = int(budget // entry_price)
-            if cap < quantity:
-                quantity = cap
-                line += f"; capped by Budget ${budget:,.2f} to {quantity} sh"
+            caps.append(("Budget", budget, whole_units(budget, entry_price)))
+        buying_power = self.account.buying_power if self.account else None
+        if buying_power is not None:
+            caps.append(
+                ("buying power", buying_power, whole_units(buying_power, entry_price))
+            )
+        capped_by = min(caps, key=lambda c: c[2]) if caps else None
+        if capped_by and capped_by[2] < quantity:
+            name, dollars, cap = capped_by
+            quantity = max(cap, 0)
+            line += f"; capped by {name} ${dollars:,.2f} to {quantity} sh"
         self._log(LogLevel.INFO, line)
         if quantity <= 0:
+            name, dollars, _ = capped_by
             self._log(
                 LogLevel.WARNING,
-                f"Budget ${budget:,.2f} cannot afford one share of {symbol} "
-                f"@ ${entry_price:.2f}; order not sent",
+                f"{name[0].upper()}{name[1:]} ${dollars:,.2f} cannot afford one "
+                f"share of {symbol} @ ${entry_price:.2f}; order not sent",
             )
         return quantity
 

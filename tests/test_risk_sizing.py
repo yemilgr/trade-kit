@@ -338,7 +338,7 @@ async def test_risk_off_sizes_from_the_budget_even_with_a_stop(
             "0.5",
             Account(account_id="DU1"),
             "RISK: N/A (0.5%, no net liq data)",
-            "auto (risk)",
+            "required (no net liq)",
         ),
         (None, Account(account_id="DU1", net_liquidation=100_000), "RISK: OFF", None),
     ],
@@ -362,3 +362,174 @@ async def test_dialog_shows_the_risk_and_its_placeholder(
             assert shown == placeholder
         else:
             assert shown != "auto (risk)"
+
+
+# Code-review fixes (branch risk-sizing-stocks-review).
+
+
+async def test_typed_stop_is_rounded_to_cents_before_sizing(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")  # $1,000
+    ib.set_quote("AAPL", bid=199.9, ask=200.0)
+
+    await client.open_equity_position("AAPL", Direction.LONG, stop_price=198.004)
+
+    [(_, parent), (_, stop)] = ib.placed
+    assert stop.auxPrice == 198.0
+    assert parent.totalQuantity == 500  # $1,000 / $2.00, not / $1.996 (501)
+    assert "Risk $1,000.00 (1%) / $2.00 per share = 500 sh" in messages(
+        logs, LogLevel.INFO
+    )
+
+
+async def test_typed_stop_that_rounds_onto_the_entry_is_refused(client, ib, logs):
+    ib.set_quote("AAPL", bid=199.9, ask=200.0)
+
+    trades = await client.open_equity_position(
+        "AAPL", Direction.LONG, quantity=10, stop_price=199.996
+    )
+
+    assert trades == {}
+    assert ib.placed == []
+    [warning] = messages(logs, LogLevel.WARNING)
+    assert "stop $200.00" in warning and "entry $200.00" in warning
+
+
+async def test_buying_power_caps_the_risk_quantity_without_a_budget(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")  # $1,000; no Budget set
+    client.account = Account(
+        account_id="DU1", net_liquidation=100_000, buying_power=50_000
+    )
+    ib.set_quote("AAPL", bid=199.9, ask=200.0)
+
+    # A typo'd stop one cent away would size 100,000 shares.
+    await client.open_equity_position("AAPL", Direction.LONG, stop_price=199.99)
+
+    [(_, parent), (_, stop)] = ib.placed
+    assert parent.totalQuantity == stop.totalQuantity == 250  # $50,000 / $200
+    assert (
+        "Risk $1,000.00 (1%) / $0.01 per share = 100000 sh; "
+        "capped by buying power $50,000.00 to 250 sh"
+    ) in messages(logs, LogLevel.INFO)
+
+
+async def test_the_tighter_of_budget_and_buying_power_caps_the_risk_quantity(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")
+    monkeypatch.setenv("ORDER_BUDGET_PERCENT", "50")  # $5,000 buys 25 AAPL
+    client.account = Account(
+        account_id="DU1",
+        net_liquidation=100_000,
+        cash_balance=10_000,
+        buying_power=2_000,  # buys 10 AAPL
+    )
+    ib.set_quote("AAPL", bid=199.9, ask=200.0)
+
+    await client.open_equity_position("AAPL", Direction.LONG, stop_price=198.0)
+
+    [(_, parent), _] = ib.placed
+    assert parent.totalQuantity == 10
+    assert (
+        "Risk $1,000.00 (1%) / $2.00 per share = 500 sh; "
+        "capped by buying power $2,000.00 to 10 sh"
+    ) in messages(logs, LogLevel.INFO)
+
+
+async def test_budget_cap_wins_when_tighter_than_buying_power(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")
+    monkeypatch.setenv("ORDER_BUDGET_PERCENT", "10")  # $1,000 buys 5 AAPL
+    client.account = Account(
+        account_id="DU1",
+        net_liquidation=100_000,
+        cash_balance=10_000,
+        buying_power=50_000,
+    )
+    ib.set_quote("AAPL", bid=199.9, ask=200.0)
+
+    await client.open_equity_position("AAPL", Direction.LONG, stop_price=198.0)
+
+    [(_, parent), _] = ib.placed
+    assert parent.totalQuantity == 5
+    assert (
+        "Risk $1,000.00 (1%) / $2.00 per share = 500 sh; "
+        "capped by Budget $1,000.00 to 5 sh"
+    ) in messages(logs, LogLevel.INFO)
+
+
+async def test_buying_power_that_affords_no_share_is_refused(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")
+    client.account = Account(account_id="DU1", net_liquidation=100_000, buying_power=0)
+    ib.set_quote("AAPL", bid=199.9, ask=200.0)
+
+    trades = await client.open_equity_position("AAPL", Direction.LONG, stop_price=198.0)
+
+    assert trades == {}
+    assert ib.placed == []
+    [warning] = messages(logs, LogLevel.WARNING)
+    assert "Buying power $0.00 cannot afford one share of AAPL" in warning
+
+
+async def test_stop_distance_that_rounds_to_zero_is_refused(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")
+    ib.set_quote("AAPL", bid=199.9, ask=200.00004)
+
+    trades = await client.open_equity_position("AAPL", Direction.LONG, stop_price=200.0)
+
+    assert trades == {}
+    assert ib.placed == []
+    assert messages(logs, LogLevel.ERROR) == []
+    [warning] = messages(logs, LogLevel.WARNING)
+    assert "stop $200.00" in warning and "too close" in warning
+
+
+async def test_risk_quantity_is_not_lost_to_float_division(
+    client, ib, logs, monkeypatch
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")  # $1,000
+    ib.set_quote("XYZ", bid=19.9, ask=20.0)
+
+    await client.open_equity_position("XYZ", Direction.LONG, stop_price=19.9)
+
+    [(_, parent), _] = ib.placed
+    assert parent.totalQuantity == 10_000  # $1,000 / $0.10; 1000 // 0.1 is 9999
+
+
+async def test_budget_cap_is_not_lost_to_float_division(client, ib, monkeypatch):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")  # $1,000 / $0.05 = 20,000
+    monkeypatch.setenv("ORDER_BUDGET_PERCENT", "10")  # $1,000 buys 10,000 @ 0.10
+    ib.set_quote("PENNY", bid=0.09, ask=0.1)
+
+    await client.open_equity_position("PENNY", Direction.LONG, stop_price=0.05)
+
+    [(_, parent), _] = ib.placed
+    assert parent.totalQuantity == 10_000
+
+
+@pytest.mark.parametrize("cash", [0, -2_000])
+async def test_risk_with_a_budget_of_zero_says_so_not_that_cash_is_unknown(
+    client, ib, logs, monkeypatch, cash
+):
+    monkeypatch.setenv("ORDER_RISK_PERCENT", "1")
+    monkeypatch.setenv("ORDER_BUDGET_PERCENT", "10")
+    client.account = Account(
+        account_id="DU1", net_liquidation=100_000, cash_balance=cash
+    )
+    ib.set_quote("AAPL", bid=199.9, ask=200.0)
+
+    trades = await client.open_equity_position("AAPL", Direction.LONG, stop_price=198.0)
+
+    assert trades == {}
+    assert ib.placed == []
+    [refusal] = messages(logs, LogLevel.ERROR) + messages(logs, LogLevel.WARNING)
+    assert "unavailable" not in refusal
+    assert f"Budget is ${cash * 0.1:,.2f}" in refusal

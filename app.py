@@ -198,12 +198,13 @@ class ConfirmStockOrderScreen(
             placeholder = "e.g. 100"
         if self.risk:
             risk_info = f"RISK: ${self.risk:,.0f} ({self.risk_pct:g}%)"
+            placeholder = "auto (risk)"
         elif self.risk_pct:
             risk_info = f"RISK: N/A ({self.risk_pct:g}%, no net liq data)"
+            # A blank quantity is refused while the Risk can't be computed
+            placeholder = "required (no net liq)"
         else:
             risk_info = "RISK: OFF"
-        if self.risk_pct:
-            placeholder = "auto (risk)"
 
         with Container(id="confirm_stock_dialog"):
             yield Static(
