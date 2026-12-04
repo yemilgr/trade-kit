@@ -570,7 +570,11 @@ class IBClient:
             return None
 
     async def open_equity_position(
-        self, symbol: str, direction: Direction, quantity: Optional[int] = None
+        self,
+        symbol: str,
+        direction: Direction,
+        quantity: Optional[int] = None,
+        stop_price: Optional[float] = None,
     ) -> Dict[str, Trade]:
         """Open a Long or Short stock position.
 
@@ -579,6 +583,8 @@ class IBClient:
             direction: Direction.LONG (buy) or Direction.SHORT (sell short).
             quantity: Number of shares. When omitted, the Auto Quantity: as many
                 whole shares as the Budget affords at the entry price.
+            stop_price: The Stop Loss price, overriding ORDER_SL_PERCENT. When
+                omitted, the stop is ORDER_SL_PERCENT from the entry, or none.
 
         Returns:
             The placed trades keyed by leg ("main", "stop_loss", "take_profit"),
@@ -612,6 +618,11 @@ class IBClient:
         if quantity is not None and quantity <= 0:
             self._log(LogLevel.ERROR, f"Quantity must be positive (got {quantity})")
             return {}
+        if stop_price is not None and stop_price <= 0:
+            self._log(
+                LogLevel.ERROR, f"Stop price must be positive (got {stop_price:g})"
+            )
+            return {}
 
         action = direction.open_action
         budget = self.budget() or 0.0
@@ -642,6 +653,20 @@ class IBClient:
                     LogLevel.ERROR, f"No price available for {symbol}; order not sent"
                 )
                 return {}
+
+            sign = 1 if direction is Direction.LONG else -1
+            sl_pct = self.config.sl_percent()
+            if stop_price is None and sl_pct:
+                stop_price = round(entry_price * (1 - sign * sl_pct / 100), 2)
+            if stop_price is not None and sign * (entry_price - stop_price) <= 0:
+                side = "below" if direction is Direction.LONG else "above"
+                self._log(
+                    LogLevel.WARNING,
+                    f"{symbol}: stop ${stop_price:.2f} must be {side} the entry "
+                    f"${entry_price:.2f} for a {direction.value}; order not sent",
+                )
+                return {}
+
             quantity = quantity or int(budget // entry_price)
             if quantity <= 0:
                 self._log(
@@ -652,7 +677,12 @@ class IBClient:
                 return {}
 
             return self._place_bracket(
-                contract, action, quantity, self.config.order_type(), entry_price
+                contract,
+                action,
+                quantity,
+                self.config.order_type(),
+                entry_price,
+                stop_price=stop_price,
             )
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to open {symbol}: {str(e)}")
@@ -1916,8 +1946,13 @@ class IBClient:
         quantity: int,
         order_type: str,
         entry_price: float,
+        stop_price: Optional[float] = None,
+        target_price: Optional[float] = None,
     ) -> Dict[str, Trade]:
         """Place an Open plus its Stop Loss / Take Profit (when configured).
+
+        An explicit stop_price / target_price replaces the leg ORDER_SL_PERCENT /
+        ORDER_TP_PERCENT would place.
 
         Protective legs sit on the losing / winning side of the entry for the
         position's direction: below / above for a BUY, above / below for a SELL.
@@ -1943,13 +1978,17 @@ class IBClient:
         parent.tif = "GTC"
         legs: Dict[str, IBOrder] = {"main": parent}
 
-        if sl_pct:
+        sl_price = stop_price
+        if sl_price is None and sl_pct:
             sl_price = round(entry_price * (1 - sign * sl_pct / 100), 2)
+        if sl_price is not None:
             legs["stop_loss"] = StopOrder(
                 action=protective_action, totalQuantity=quantity, stopPrice=sl_price
             )
-        if tp_pct:
+        tp_price = target_price
+        if tp_price is None and tp_pct:
             tp_price = round(entry_price * (1 + sign * tp_pct / 100), 2)
+        if tp_price is not None:
             legs["take_profit"] = LimitOrder(
                 action=protective_action, totalQuantity=quantity, lmtPrice=tp_price
             )

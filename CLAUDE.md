@@ -26,7 +26,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `IB_CLIENT_ID` | `1` | IB client ID. `0` lets trade-kit shrink/cancel SL/TP placed by hand in TWS (also check TWS → API → Settings → "Use negative numbers to bind automatic orders"; only one connection may use 0). With any other ID, `x`/`h` refuse while such orders rest on the position |
 | `LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR |
 | `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices options at the bid/ask midpoint (which also sizes them from the budget) and stocks at the ask (long) / bid (short) |
-| `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts |
+| `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts. A STOP PRICE typed in the `l` / `s` dialog overrides it |
 | `ORDER_TP_PERCENT` | *(unset)* | Take profit % |
 | `ORDER_BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank. While cash is unknown, both are refused: option opens and blank-quantity stock opens (unset: options buy 1 contract) |
 | `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Opens are also refused while net liquidation is unknown (IB didn't send it) or ≤ 0; LOSS LIMIT then shows a red `--`. Unset = disabled |
@@ -71,7 +71,7 @@ Real environment variables always override the file. The activity log shows whic
 
 ### Stock order flow
 
-`action_open_long/short` → `ConfirmStockOrderScreen` (symbol, optional quantity) → `IBClient.open_equity_position()`: refuses when the daily loss limit is reached or can't be checked (`daily_loss_refusal()`), or when an opposite-direction position exists in the symbol; entry price is ask (long) / bid (short), falling back to last; blank quantity = `floor(budget() / entry)`; then `_place_bracket()` (shared with options) places the open + SL/TP legs, transmitting only the last leg.
+`action_open_long/short` → `ConfirmStockOrderScreen` (symbol, optional quantity, optional STOP PRICE; an unparsable quantity or stop reaches the client as 0 and is refused) → `IBClient.open_equity_position(symbol, direction, quantity, stop_price)`: refuses when the daily loss limit is reached or can't be checked (`daily_loss_refusal()`), when an opposite-direction position exists in the symbol, or on a quantity or stop price ≤ 0; entry price is ask (long) / bid (short), falling back to last; the stop is the STOP PRICE, else `ORDER_SL_PERCENT` from the entry, else none, and one on the wrong side of the entry (Long: ≥ entry, Short: ≤ entry) is refused with a WARNING, nothing sent; blank quantity = `floor(budget() / entry)`; then `_place_bracket()` (shared with options) places the open + SL/TP legs, transmitting only the last leg. Its `stop_price` / `target_price` replace the `ORDER_SL_PERCENT` / `ORDER_TP_PERCENT` legs; option Opens pass neither.
 
 ### Close Half flow
 

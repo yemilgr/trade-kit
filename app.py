@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import math
 from datetime import datetime
 from rich.align import Align
 from rich.console import RenderableType
@@ -131,7 +132,9 @@ class ConfirmOptionOrderScreen(ModalScreen[bool]):
         self.dismiss((False, ""))
 
 
-class ConfirmStockOrderScreen(ModalScreen[tuple[bool, str, int | None]]):
+class ConfirmStockOrderScreen(
+    ModalScreen[tuple[bool, str, int | None, float | None]]
+):
     """Modal dialog for opening a Long or Short stock position."""
 
     DEFAULT_CSS = """
@@ -193,6 +196,8 @@ class ConfirmStockOrderScreen(ModalScreen[tuple[bool, str, int | None]]):
             yield Input(id="stock_symbol", placeholder="e.g. AAPL")
             yield Label("QUANTITY:", classes="input_label")
             yield Input(id="stock_quantity", placeholder=placeholder, type="integer")
+            yield Label("STOP PRICE:", classes="input_label")
+            yield Input(id="stock_stop", placeholder="optional", type="number")
             yield Label(budget_info, classes="dialog_info")
             yield Rule()
             with Horizontal(id="confirm_stock_buttons"):
@@ -212,23 +217,34 @@ class ConfirmStockOrderScreen(ModalScreen[tuple[bool, str, int | None]]):
         if event.button.id == "confirm_stock_yes":
             self._capture_and_dismiss()
         else:
-            self.dismiss((False, "", None))
+            self.dismiss((False, "", None, None))
 
     def action_confirm_order(self) -> None:
         self._capture_and_dismiss()
 
     def action_dismiss_cancel(self) -> None:
-        self.dismiss((False, "", None))
+        self.dismiss((False, "", None, None))
 
     def _capture_and_dismiss(self):
-        """Dismiss with (confirmed, symbol, quantity); a blank quantity is None."""
+        """Dismiss with (confirmed, symbol, quantity, stop_price).
+
+        A blank quantity or stop price is None; an unparsable one is 0, which
+        the Open refuses.
+        """
         symbol = self.query_one("#stock_symbol", Input).value.strip().upper()
         raw_quantity = self.query_one("#stock_quantity", Input).value.strip()
         try:
             quantity = int(raw_quantity) if raw_quantity else None
         except ValueError:
             quantity = 0
-        self.dismiss((True, symbol, quantity))
+        raw_stop = self.query_one("#stock_stop", Input).value.strip()
+        try:
+            stop_price = float(raw_stop) if raw_stop else None
+        except ValueError:
+            stop_price = 0.0
+        if stop_price is not None and not math.isfinite(stop_price):
+            stop_price = 0.0
+        self.dismiss((True, symbol, quantity, stop_price))
 
 
 class ConfirmClosePositionScreen(ModalScreen[bool]):
@@ -1018,13 +1034,15 @@ class TradingApp(App):
 
     @work(exclusive=True)
     async def open_stock(self, direction: Direction):
-        confirmed, symbol, quantity = await self.push_screen_wait(
+        confirmed, symbol, quantity, stop_price = await self.push_screen_wait(
             ConfirmStockOrderScreen(
                 direction, self.client.budget(), self.config.budget_percent()
             )
         )
         if confirmed and symbol:
-            await self.client.open_equity_position(symbol, direction, quantity)
+            await self.client.open_equity_position(
+                symbol, direction, quantity, stop_price=stop_price
+            )
 
     def selected_position(self) -> Position | None:
         table = self.query_one("#positions_table", DataTable)
