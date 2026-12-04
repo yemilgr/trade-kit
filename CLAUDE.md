@@ -28,6 +28,7 @@ uv run pytest   # tests drive IBClient against a fake ib_async.IB (tests/conftes
 | `ORDER_TYPE` | `LMT` | MKT or LMT for opens (options and stocks). LMT prices options at the bid/ask midpoint (which also sizes them from the budget) and stocks at the ask (long) / bid (short) |
 | `ORDER_SL_PERCENT` | *(unset)* | Stop loss % from entry (e.g. `10` for 10%); below entry for longs, above for shorts. A STOP PRICE typed in the `l` / `s` dialog overrides it |
 | `ORDER_TP_PERCENT` | *(unset)* | Take profit % |
+| `ORDER_TP_R` | *(unset)* | Stock Opens only: Take Profit at entry ± this multiple of the stop distance (`\|entry − stop\|`, stop = STOP PRICE or `ORDER_SL_PERCENT`), rounded to cents; overrides `ORDER_TP_PERCENT`. Float (`1.5` works); ≤ 0 = off. With no stop, `ORDER_TP_PERCENT` applies. Option Opens ignore it |
 | `ORDER_BUDGET_PERCENT` | *(unset)* | % of account cash allotted to each open. Sizes options, and stock opens when the quantity field is left blank. While cash is unknown, both are refused: option opens and blank-quantity stock opens (unset: options buy 1 contract) |
 | `DAILY_LOSS_PERCENT` | *(unset)* | Daily loss cap as % of net liquidation. When day P&L loss reaches it, new opens (call/put, long/short stock) are blocked; closes are never blocked. Opens are also refused while net liquidation is unknown (IB didn't send it) or ≤ 0; LOSS LIMIT then shows a red `--`. Unset = disabled |
 | `OPT_NUM_STRIKES` | `20` | Number of strikes to fetch when building an option chain |

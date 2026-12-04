@@ -64,3 +64,21 @@ def test_unparsable_trade_settings_read_as_unset_instead_of_raising(
 
     assert config.sl_percent() is None
     assert config.number_of_strikes() == 20
+
+
+def test_take_profit_r_reads_a_float(config, monkeypatch):
+    monkeypatch.setenv("ORDER_TP_R", "2.5")
+
+    assert config.tp_r() == 2.5
+
+
+@pytest.mark.parametrize("value", [None, "abc", "0", "-1", "nan", "inf"])
+def test_take_profit_r_is_off_when_unset_unparsable_or_not_positive(
+    config, monkeypatch, value
+):
+    if value is None:
+        monkeypatch.delenv("ORDER_TP_R", raising=False)
+    else:
+        monkeypatch.setenv("ORDER_TP_R", value)
+
+    assert config.tp_r() is None
