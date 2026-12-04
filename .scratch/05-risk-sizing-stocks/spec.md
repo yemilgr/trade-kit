@@ -1,6 +1,6 @@
 # Risk-based sizing for stock Opens
 
-Status: ready-for-agent
+Status: resolved
 
 Grew out of `.scratch/TODO.md` → "Risk-based sizing (R)". Stocks only: options come later, with their stop on the underlying (see Out of Scope). Vocabulary: `GLOSSARY.md` → Sizing and risk.
 

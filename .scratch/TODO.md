@@ -5,7 +5,7 @@ Candidate features, highest value first. Each one becomes a `.scratch/<NN>-<feat
 ## High priority
 
 - [ ] **Risk-based sizing (R).** Size an Open from the loss at the stop instead of the Budget: qty = (risk % × net liquidation) / |entry − stop|, so every trade risks the same amount whether it is stock or options. Builds on `_place_bracket()` and `Position.bracket_prices()`.
-  - Stocks: specced in [05-risk-sizing-stocks/spec.md](05-risk-sizing-stocks/spec.md).
+  - [x] Stocks: done, see [05-risk-sizing-stocks/spec.md](05-risk-sizing-stocks/spec.md).
   - [ ] Options: Risk from a stop on the **underlying**, not the premium (e.g. an SL with a `PriceCondition` on the underlying's `conId`). Needs its own spec.
 - [ ] **Trade journal and daily stats.** Store each round trip in SQLite or CSV: entry, exit, P&L, R-multiple, duration, and exit reason (SL, TP, manual). Add a panel or modal with win rate, profit factor and P&L per symbol. The data is already in `ib.fills()`.
 - [ ] **Flatten all (panic button).** One key, double confirmation: cancel every order trade-kit can manage and Close every position at market. When the Daily Loss Limit is reached, offer to flatten as well as blocking new Opens.
