@@ -44,4 +44,4 @@ Covers user stories 4–8 and 10–13.
 - With Risk on, a known Budget ≤ 0 is refused as `the Budget is $0.00 (cash $0.00)`, not as "account cash is unavailable".
 - Dialog: quantity placeholder `auto (risk)` only when the Risk is known; `required (no net liq)` while Risk is on but N/A.
 - Docs: `CLAUDE.md` (`ORDER_RISK_PERCENT` row, Stock order flow), spec Implementation Decisions.
-- Tests: `tests/test_risk_sizing.py` +12 (one existing placeholder expectation changed), `tests/test_take_profit_r.py` +2. `uv run pytest`: baseline 331 passed; 344 passed, 0 failed.
+- Tests: `tests/test_risk_sizing.py` +11 (one existing placeholder expectation changed), `tests/test_take_profit_r.py` +2. `uv run pytest`: baseline 331 passed; 344 passed, 0 failed.
