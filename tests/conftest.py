@@ -8,7 +8,7 @@ UI tests use the `app` fixture: a TradingApp that stays offline on mount.
 
 import asyncio
 import itertools
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +16,7 @@ from eventkit import Event
 from ib_async import (
     AccountValue,
     CommissionReport,
+    ContractDetails,
     Execution,
     Fill,
     Option,
@@ -66,6 +67,9 @@ class FakeIB:
         # Symbols IB can't qualify (qualifyContractsAsync returns None for them)
         self.unknown_symbols: set[str] = set()
         self.confirms_cancels = True
+        # Whether the contract details' liquid hours cover now (RTH); None
+        # sends no details, leaving IBClient to its own clock.
+        self.market_open: bool | None = True
         self.confirms_modifies = True
         # Connection: the API port connected to, and the accounts it manages
         self.connected_port: int | None = None
@@ -185,6 +189,23 @@ class FakeIB:
         for contract in contracts:
             hash(contract)
         return [self.tickers.get(contract.symbol, Ticker()) for contract in contracts]
+
+    async def reqContractDetailsAsync(self, contract):
+        if self.market_open is None:
+            return []
+        now = datetime.now(timezone.utc)
+        if self.market_open:
+            start, end = now - timedelta(hours=1), now + timedelta(hours=1)
+        else:
+            start, end = now + timedelta(hours=1), now + timedelta(hours=7)
+        fmt = "%Y%m%d:%H%M"
+        return [
+            ContractDetails(
+                contract=contract,
+                timeZoneId="UTC",
+                liquidHours=f"{start:{fmt}}-{end:{fmt}}",
+            )
+        ]
 
     async def reqSecDefOptParamsAsync(self, underlyingSymbol, *args, **kwargs):
         return self.option_chains.get(underlyingSymbol, [])

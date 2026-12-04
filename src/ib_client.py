@@ -4,7 +4,8 @@ import asyncio
 import copy
 import math
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, time, timezone
+from zoneinfo import ZoneInfo
 from typing import Callable, Optional, List, Dict
 from ib_async import (
     IB,
@@ -55,6 +56,10 @@ IB_PORTS: Dict[int, TradingMode] = {
 # Gateway's, which prefixes them with $LEDGER-. Add a future rename here.
 NET_LIQUIDATION_TAGS = ("NetLiquidationByCurrency", "$LEDGER-NetLiquidationByCurrency")
 CASH_BALANCE_TAGS = ("CashBalance", "$LEDGER-CashBalance")
+
+# US stock regular trading hours, used when IB sends no liquid hours.
+RTH_ZONE = ZoneInfo("America/New_York")
+RTH_OPEN, RTH_CLOSE = time(9, 30), time(16, 0)
 
 
 async def port_listening(host: str, port: int, timeout: float) -> bool:
@@ -879,6 +884,12 @@ class IBClient:
             action = "SELL" if position.quantity > 0 else "BUY"
             if await self._refuse_if_outside_legs(contract, action, name, "Close"):
                 return None
+            qty = abs(int(position.quantity))
+            # Priced before touching the SL/TP: with no price outside RTH,
+            # nothing is cancelled.
+            ib_order = await self._closing_order(item, action, qty, name, "Close")
+            if ib_order is None:
+                return None
 
             # Cancel the position's resting Bracket legs first; a stop left
             # behind would re-open the position in reverse when triggered.
@@ -902,17 +913,15 @@ class IBClient:
                 )
                 return None
 
-            qty = abs(int(position.quantity))
             side = OrderSide.SELL if position.quantity > 0 else OrderSide.BUY
 
-            ib_order = MarketOrder(action, qty, tif="DAY")
             trade = self.ib.placeOrder(contract, ib_order)
 
             order = Order(
                 symbol=position.symbol,
                 side=side,
                 quantity=qty,
-                order_type="MKT",
+                order_type=ib_order.orderType,
                 order_id=trade.order.orderId,
                 status=trade.orderStatus.status,
                 submit_time=datetime.now(),
@@ -920,7 +929,7 @@ class IBClient:
 
             self._log(
                 LogLevel.INFO,
-                f"Close position: {action} {qty} {position.localSymbol or position.symbol} @ MKT (ID: {order.order_id})",
+                f"Close position: {action} {qty} {name} @ {self._price_text(ib_order)} (ID: {order.order_id})",
             )
 
             return order
@@ -986,6 +995,11 @@ class IBClient:
                     "press h again once it fills or is cancelled",
                 )
                 return None
+            # Priced before shrinking the SL/TP: with no price outside RTH,
+            # nothing is touched.
+            ib_order = await self._closing_order(item, action, qty, name, "Close Half")
+            if ib_order is None:
+                return None
             legs = self._active_legs(resting, action)
             filled_before = [leg.orderStatus.filled for leg in legs]
             # Shrink the Bracket to what remains before selling: a stop left
@@ -1011,12 +1025,11 @@ class IBClient:
                 )
                 return None
 
-            trade = self.ib.placeOrder(
-                item.contract, MarketOrder(action, qty, tif="DAY")
-            )
+            trade = self.ib.placeOrder(item.contract, ib_order)
             self._log(
                 LogLevel.INFO,
-                f"Close Half: {action} {qty} {name} @ MKT (ID: {trade.order.orderId})",
+                f"Close Half: {action} {qty} {name} @ {self._price_text(ib_order)} "
+                f"(ID: {trade.order.orderId})",
             )
 
             checking = False
@@ -1052,7 +1065,7 @@ class IBClient:
                 symbol=position.symbol,
                 side=OrderSide.SELL if position.quantity > 0 else OrderSide.BUY,
                 quantity=qty,
-                order_type="MKT",
+                order_type=ib_order.orderType,
                 order_id=trade.order.orderId,
                 status=trade.orderStatus.status,
                 submit_time=datetime.now(),
@@ -1747,6 +1760,63 @@ class IBClient:
             and all(leg.order.totalQuantity == size for leg, size in changes),
             self.cancel_timeout,
         )
+
+    async def _closing_order(
+        self, item: PortfolioItem, action: str, qty: int, name: str, what: str
+    ) -> Optional[IBOrder]:
+        """The order that closes qty of item's position (Close / Close Half).
+
+        MKT in regular trading hours. Outside them IB holds a MKT order until
+        the open, so a stock is closed with a LMT at the bid (SELL) / ask
+        (BUY), else the last price, allowed to fill outside RTH. Options trade
+        in RTH only: theirs stays MKT. None (WARNING) when a stock outside RTH
+        has no price to close at.
+        """
+        contract = item.contract
+        if contract.secType != "STK" or await self._in_rth(contract):
+            return MarketOrder(action, qty, tif="DAY")
+        quote = await self.get_quote(contract)
+        price = 0.0
+        if quote:
+            price = (quote.bid if action == "SELL" else quote.ask) or quote.last_price
+        if price <= 0:
+            self._log(
+                LogLevel.WARNING,
+                f"{name}: outside regular hours and no bid/ask or last price "
+                f"to close at; {what} not sent",
+            )
+            return None
+        order = LimitOrder(action, qty, round(price, 2), tif="DAY")
+        order.outsideRth = True
+        self._log(
+            LogLevel.INFO,
+            f"{name}: outside regular hours, IB fills no MKT orders; "
+            f"{what} sent as LMT @ ${order.lmtPrice:.2f} [EXT HRS]",
+        )
+        return order
+
+    async def _in_rth(self, contract) -> bool:
+        """Whether contract is in its regular trading hours now.
+
+        Reads IB's liquid hours (they know holidays and half days); without
+        them, US stock hours: 9:30-16:00 New York time, Monday to Friday.
+        """
+        now = datetime.now(timezone.utc)
+        try:
+            details = await self.ib.reqContractDetailsAsync(contract)
+        except Exception as e:
+            self._log(LogLevel.DEBUG, f"No trading hours for {contract.symbol}: {e}")
+            details = []
+        if details and details[0].liquidHours and details[0].timeZoneId:
+            return any(s.start <= now < s.end for s in details[0].liquidSessions())
+        local = now.astimezone(RTH_ZONE)
+        return local.weekday() < 5 and RTH_OPEN <= local.time() < RTH_CLOSE
+
+    @staticmethod
+    def _price_text(order: IBOrder) -> str:
+        if order.orderType == "LMT":
+            return f"LMT ${order.lmtPrice:.2f}" + (" [EXT HRS]" if order.outsideRth else "")
+        return order.orderType
 
     async def _portfolio_item(self, position: Position) -> Optional[PortfolioItem]:
         """The position's portfolio item, its contract qualified for orders.
