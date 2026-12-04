@@ -582,6 +582,7 @@ class IBClient:
         direction: Direction,
         quantity: Optional[int] = None,
         stop_price: Optional[float] = None,
+        outside_rth: bool = False,
     ) -> Dict[str, Trade]:
         """Open a Long or Short stock position.
 
@@ -592,6 +593,10 @@ class IBClient:
                 whole shares as the Budget affords at the entry price.
             stop_price: The Stop Loss price, overriding ORDER_SL_PERCENT. When
                 omitted, the stop is ORDER_SL_PERCENT from the entry, or none.
+            outside_rth: Let the Open (and its Take Profit) fill outside regular
+                trading hours. IB takes no MKT orders there, so the Open is a
+                LMT at the entry price whatever ORDER_TYPE says; the Stop Loss
+                stays RTH-only, so it protects from the next open.
 
         Returns:
             The placed trades keyed by leg ("main", "stop_loss", "take_profit"),
@@ -730,14 +735,23 @@ class IBClient:
                 )
                 return {}
 
+            order_type = self.config.order_type()
+            if outside_rth and order_type.upper() != "LMT":
+                self._log(
+                    LogLevel.INFO,
+                    f"{symbol}: Extended Hours takes no {order_type} orders; "
+                    f"sending LMT @ ${entry_price:.2f}",
+                )
+                order_type = "LMT"
             return self._place_bracket(
                 contract,
                 action,
                 quantity,
-                self.config.order_type(),
+                order_type,
                 entry_price,
                 stop_price=stop_price,
                 target_price=target_price,
+                outside_rth=outside_rth,
             )
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to open {symbol}: {str(e)}")
@@ -2003,8 +2017,13 @@ class IBClient:
         entry_price: float,
         stop_price: Optional[float] = None,
         target_price: Optional[float] = None,
+        outside_rth: bool = False,
     ) -> Dict[str, Trade]:
         """Place an Open plus its Stop Loss / Take Profit (when configured).
+
+        outside_rth lets the Open and its Take Profit fill outside regular
+        trading hours (LMT only: IB takes no MKT orders there); the Stop Loss
+        stays RTH-only.
 
         An explicit stop_price / target_price replaces the leg ORDER_SL_PERCENT /
         ORDER_TP_PERCENT would place.
@@ -2021,6 +2040,8 @@ class IBClient:
         sl_pct = self.config.sl_percent()
         tp_pct = self.config.tp_percent()
 
+        if outside_rth and order_type.upper() != "LMT":
+            raise ValueError(f"{order_type} orders can't fill outside RTH")
         if order_type.upper() == "MKT":
             parent = MarketOrder(action=action, totalQuantity=quantity)
         elif order_type.upper() == "LMT":
@@ -2048,6 +2069,11 @@ class IBClient:
                 action=protective_action, totalQuantity=quantity, lmtPrice=tp_price
             )
 
+        if outside_rth:
+            parent.outsideRth = True
+            if target := legs.get("take_profit"):
+                target.outsideRth = True
+
         for name, order in legs.items():
             if name != "main":
                 order.orderId = self.ib.client.getReqId()
@@ -2063,12 +2089,14 @@ class IBClient:
         self._log(
             LogLevel.INFO,
             f"{order_type} [{parent.orderId}] : {action} {quantity} "
-            f"{contract.localSymbol or contract.symbol} @ ${entry_price:.2f}",
+            f"{contract.localSymbol or contract.symbol} @ ${entry_price:.2f}"
+            + (" [EXT HRS]" if outside_rth else ""),
         )
         if stop := legs.get("stop_loss"):
             self._log(
                 LogLevel.INFO,
-                f" - SL [{stop.orderId}]: {protective_action} @ ${stop.auxPrice:.2f}",
+                f" - SL [{stop.orderId}]: {protective_action} @ ${stop.auxPrice:.2f}"
+                + (" (RTH only)" if outside_rth else ""),
             )
         if target := legs.get("take_profit"):
             self._log(

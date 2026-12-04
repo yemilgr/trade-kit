@@ -12,6 +12,7 @@ from textual.containers import Container, Horizontal, Vertical, ScrollableContai
 from textual.widgets import (
     Footer,
     Button,
+    Checkbox,
     Input,
     Label,
     Static,
@@ -133,7 +134,7 @@ class ConfirmOptionOrderScreen(ModalScreen[bool]):
 
 
 class ConfirmStockOrderScreen(
-    ModalScreen[tuple[bool, str, int | None, float | None]]
+    ModalScreen[tuple[bool, str, int | None, float | None, bool]]
 ):
     """Modal dialog for opening a Long or Short stock position."""
 
@@ -217,6 +218,8 @@ class ConfirmStockOrderScreen(
             yield Input(id="stock_quantity", placeholder=placeholder, type="integer")
             yield Label("STOP PRICE:", classes="input_label")
             yield Input(id="stock_stop", placeholder="optional", type="number")
+            yield Checkbox("EXTENDED HOURS", id="stock_outside_rth")
+            yield Label("LMT entry; SL active in RTH only", classes="dialog_info")
             yield Label(budget_info, classes="dialog_info")
             yield Label(risk_info, id="stock_risk", classes="dialog_info")
             yield Rule()
@@ -237,16 +240,16 @@ class ConfirmStockOrderScreen(
         if event.button.id == "confirm_stock_yes":
             self._capture_and_dismiss()
         else:
-            self.dismiss((False, "", None, None))
+            self.dismiss((False, "", None, None, False))
 
     def action_confirm_order(self) -> None:
         self._capture_and_dismiss()
 
     def action_dismiss_cancel(self) -> None:
-        self.dismiss((False, "", None, None))
+        self.dismiss((False, "", None, None, False))
 
     def _capture_and_dismiss(self):
-        """Dismiss with (confirmed, symbol, quantity, stop_price).
+        """Dismiss with (confirmed, symbol, quantity, stop_price, outside_rth).
 
         A blank quantity or stop price is None; an unparsable one is 0, which
         the Open refuses.
@@ -264,7 +267,8 @@ class ConfirmStockOrderScreen(
             stop_price = 0.0
         if stop_price is not None and not math.isfinite(stop_price):
             stop_price = 0.0
-        self.dismiss((True, symbol, quantity, stop_price))
+        outside_rth = self.query_one("#stock_outside_rth", Checkbox).value
+        self.dismiss((True, symbol, quantity, stop_price, outside_rth))
 
 
 class ConfirmClosePositionScreen(ModalScreen[bool]):
@@ -1054,7 +1058,13 @@ class TradingApp(App):
 
     @work(exclusive=True)
     async def open_stock(self, direction: Direction):
-        confirmed, symbol, quantity, stop_price = await self.push_screen_wait(
+        (
+            confirmed,
+            symbol,
+            quantity,
+            stop_price,
+            outside_rth,
+        ) = await self.push_screen_wait(
             ConfirmStockOrderScreen(
                 direction,
                 self.client.budget(),
@@ -1065,7 +1075,11 @@ class TradingApp(App):
         )
         if confirmed and symbol:
             await self.client.open_equity_position(
-                symbol, direction, quantity, stop_price=stop_price
+                symbol,
+                direction,
+                quantity,
+                stop_price=stop_price,
+                outside_rth=outside_rth,
             )
 
     def selected_position(self) -> Position | None:

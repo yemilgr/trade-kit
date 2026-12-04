@@ -100,7 +100,9 @@ async def open_long_from_the_dialog(app, pilot, symbol, quantity, stop):
 async def test_dialog_sends_the_typed_stop_price_and_none_when_blank(app):
     sent = []
 
-    async def record(symbol, direction, quantity=None, stop_price=None):
+    async def record(
+        symbol, direction, quantity=None, stop_price=None, outside_rth=False
+    ):
         sent.append((symbol, direction, quantity, stop_price))
 
     app.client.open_equity_position = record
