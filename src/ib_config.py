@@ -1,5 +1,6 @@
 """Configuration loader for Interactive Brokers connection settings."""
 
+import math
 import os
 import sys
 from dataclasses import dataclass, replace
@@ -101,6 +102,18 @@ class IBConfig:
         return _env_number("ORDER_TP_PERCENT", int)
 
     @classmethod
+    def tp_r(cls) -> float | None:
+        """Take Profit distance as a multiple of the stop distance (ORDER_TP_R).
+
+        Returns:
+            float | None: The multiple, or None when unset, unparsable, not finite or ≤ 0.
+        """
+        tp_r = _env_number("ORDER_TP_R", float)
+        if tp_r is None or not math.isfinite(tp_r) or tp_r <= 0:
+            return None
+        return tp_r
+
+    @classmethod
     def budget_percent(cls) -> int | None:
         """Load budget percentage from environment variables.
 
@@ -115,10 +128,12 @@ class IBConfig:
 
         Returns:
             float | None: The percentage, or None (Risk sizing off) when it is
-                unset, unparsable or <= 0.
+                unset, unparsable, not finite or <= 0.
         """
         pct = _env_number("ORDER_RISK_PERCENT", float)
-        return pct if pct and pct > 0 else None
+        if pct is None or not math.isfinite(pct) or pct <= 0:
+            return None
+        return pct
 
     @classmethod
     def daily_loss_percent(cls) -> int | None:

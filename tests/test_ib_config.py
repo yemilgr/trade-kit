@@ -68,7 +68,16 @@ def test_unparsable_trade_settings_read_as_unset_instead_of_raising(
 
 @pytest.mark.parametrize(
     "value, expected",
-    [("1", 1.0), ("0.5", 0.5), ("0", None), ("-1", None), ("abc", None), ("", None)],
+    [
+        ("1", 1.0),
+        ("0.5", 0.5),
+        ("0", None),
+        ("-1", None),
+        ("abc", None),
+        ("", None),
+        ("nan", None),
+        ("inf", None),
+    ],
 )
 def test_risk_percent_reads_a_float_and_zero_or_less_is_off(
     monkeypatch, value, expected
@@ -82,3 +91,21 @@ def test_risk_percent_is_off_when_unset(monkeypatch):
     monkeypatch.delenv("ORDER_RISK_PERCENT", raising=False)
 
     assert IBConfig.risk_percent() is None
+
+
+def test_take_profit_r_reads_a_float(config, monkeypatch):
+    monkeypatch.setenv("ORDER_TP_R", "2.5")
+
+    assert config.tp_r() == 2.5
+
+
+@pytest.mark.parametrize("value", [None, "abc", "0", "-1", "nan", "inf"])
+def test_take_profit_r_is_off_when_unset_unparsable_or_not_positive(
+    config, monkeypatch, value
+):
+    if value is None:
+        monkeypatch.delenv("ORDER_TP_R", raising=False)
+    else:
+        monkeypatch.setenv("ORDER_TP_R", value)
+
+    assert config.tp_r() is None

@@ -698,6 +698,14 @@ class IBClient:
                 )
                 return {}
 
+            # ORDER_TP_R puts the target that many stop distances away; with
+            # no stop (or it unset), None lets ORDER_TP_PERCENT apply.
+            tp_r = self.config.tp_r()
+            target_price = None
+            if tp_r and stop_price is not None:
+                distance = abs(entry_price - stop_price)
+                target_price = round(entry_price + sign * tp_r * distance, 2)
+
             return self._place_bracket(
                 contract,
                 action,
@@ -705,6 +713,7 @@ class IBClient:
                 self.config.order_type(),
                 entry_price,
                 stop_price=stop_price,
+                target_price=target_price,
             )
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to open {symbol}: {str(e)}")
