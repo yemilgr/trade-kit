@@ -60,6 +60,20 @@ LOG_STYLES = {
     LogLevel.INFO: ("INFO", "white"),
 }
 
+# Shift+1 to Shift+9 on a U.S. layout: the terminal sends the symbol, not
+# "shift+1". Position in the tuple = tenths of the position to close.
+PARTIAL_KEYS = (
+    "exclamation_mark",
+    "at",
+    "number_sign",
+    "dollar_sign",
+    "percent_sign",
+    "circumflex_accent",
+    "ampersand",
+    "asterisk",
+    "left_parenthesis",
+)
+
 
 class ConfirmOptionOrderScreen(ModalScreen[bool]):
     """Modal dialog for option order confirmation."""
@@ -602,6 +616,17 @@ class TradingApp(App):
         ("x", "cancel_order", "Cancel Order"),
         ("h", "close_half", "Close Half"),
         ("space", "close_half", "Close Half"),
+        # One Footer hint stands for all nine
+        *(
+            Binding(
+                key,
+                f"close_part({tenths})",
+                "Partial",
+                key_display="⇧1-9",
+                show=tenths == 1,
+            )
+            for tenths, key in enumerate(PARTIAL_KEYS, 1)
+        ),
         ("b", "break_even", "Break Even"),
         ("t", "set_bracket", "SL/TP"),
         ("T", "set_trailing_stop", "Trail"),
@@ -1128,6 +1153,19 @@ class TradingApp(App):
             await self.client.close_half_position(position)
 
     @work(exclusive=True)
+    async def action_close_part(self, tenths: int):
+        position = self.selected_position()
+        if not position:
+            return
+        screen = ConfirmClosePositionScreen(
+            position,
+            position.part_quantity(tenths),
+            heading=f"CLOSE {tenths * 10}%",
+        )
+        if await self.push_screen_wait(screen):
+            await self.client.close_part_position(position, tenths)
+
+    @work(exclusive=True)
     async def action_break_even(self):
         position = self.selected_position()
         if not position:
@@ -1187,6 +1225,7 @@ class TradingApp(App):
         if action in (
             "close_position",
             "close_half",
+            "close_part",
             "break_even",
             "set_bracket",
             "set_trailing_stop",

@@ -221,10 +221,15 @@ class Position:
         target = round(entry * (1 + sign * tp_pct / 100), 2) if tp_pct else None
         return stop, target
 
+    def part_quantity(self, tenths: int) -> int:
+        """What a Close Part of `tenths` x 10% sells, rounded up, so a small
+        position may close fully."""
+        return (abs(int(self.quantity)) * tenths + 9) // 10
+
     def half_quantity(self) -> int:
         """What a Close Half sells: half the position, rounded up, so a
         single share or contract closes fully."""
-        return (abs(int(self.quantity)) + 1) // 2
+        return self.part_quantity(5)
 
     def __str__(self) -> str:
         """Formatted string representation."""

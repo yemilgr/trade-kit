@@ -947,6 +947,36 @@ class IBClient:
         Returns:
             Order object if submitted successfully, None otherwise.
         """
+        return await self._close_part(
+            position, position.half_quantity(), "Close Half", "h"
+        )
+
+    async def close_part_position(
+        self, position: Position, tenths: int
+    ) -> Optional[Order]:
+        """Close Part: close `tenths` x 10% of the position (rounded up).
+
+        Args:
+            position: The Position to reduce.
+            tenths: 1 to 9.
+
+        Returns:
+            Order object if submitted successfully, None otherwise.
+        """
+        return await self._close_part(
+            position,
+            position.part_quantity(tenths),
+            f"Close {tenths * 10}%",
+            f"Shift+{tenths}",
+        )
+
+    async def _close_part(
+        self, position: Position, qty: int, what: str, key: str
+    ) -> Optional[Order]:
+        """Close qty of the position, shrinking its Brackets first.
+
+        `what` and `key` name the action and its shortcut in the log.
+        """
         if not self.connected:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return None
@@ -956,7 +986,7 @@ class IBClient:
             if not item:
                 return None
             name = position.localSymbol or position.symbol
-            # The trader confirmed half of what the table showed. A stop or
+            # The trader confirmed a part of what the table showed. A stop or
             # target may have filled since, and once a contract is gone the
             # lookup falls back to another one with the same symbol: never
             # send another quantity, or on another contract.
@@ -964,20 +994,19 @@ class IBClient:
             if change:
                 self._log(
                     LogLevel.WARNING,
-                    f"{name} {change}; Close Half not sent, press h again",
+                    f"{name} {change}; {what} not sent, press {key} again",
                 )
                 return None
 
             action = "SELL" if position.quantity > 0 else "BUY"
             if await self._refuse_if_outside_legs(
-                item.contract, action, name, "Close Half"
+                item.contract, action, name, what
             ):
                 return None
 
             size = abs(int(position.quantity))
-            qty = position.half_quantity()
             if qty == size:
-                # A single share or contract has no half: close it like Close.
+                # The part rounds up to all of it: close it like Close.
                 return await self.close_position(position)
             remaining = size - qty
 
@@ -991,13 +1020,13 @@ class IBClient:
             if self._partly_filled_open(resting, action):
                 self._log(
                     LogLevel.WARNING,
-                    f"{name} has a partly filled Open; Close Half not sent, "
-                    "press h again once it fills or is cancelled",
+                    f"{name} has a partly filled Open; {what} not sent, "
+                    f"press {key} again once it fills or is cancelled",
                 )
                 return None
             # Priced before shrinking the SL/TP: with no price outside RTH,
             # nothing is touched.
-            ib_order = await self._closing_order(item, action, qty, name, "Close Half")
+            ib_order = await self._closing_order(item, action, qty, name, what)
             if ib_order is None:
                 return None
             legs = self._active_legs(resting, action)
@@ -1010,17 +1039,17 @@ class IBClient:
                 for leg, before in zip(legs, filled_before)
             ):
                 # A leg filled instead of shrinking (a cancel or modify racing
-                # its trigger): the half was taken from a bigger position.
+                # its trigger): the part was taken from a bigger position.
                 self._log(
                     LogLevel.ERROR,
                     f"An SL/TP on {name} filled while shrinking its Bracket; "
-                    "Close Half not sent, check the position and its SL/TP",
+                    f"{what} not sent, check the position and its SL/TP",
                 )
                 return None
             if not confirmed:
                 self._log(
                     LogLevel.ERROR,
-                    f"IB did not confirm shrinking the SL/TP on {name}; Close Half "
+                    f"IB did not confirm shrinking the SL/TP on {name}; {what} "
                     "not sent, its SL/TP may now cover less than the position",
                 )
                 return None
@@ -1028,7 +1057,7 @@ class IBClient:
             trade = self.ib.placeOrder(item.contract, ib_order)
             self._log(
                 LogLevel.INFO,
-                f"Close Half: {action} {qty} {name} @ {self._price_text(ib_order)} "
+                f"{what}: {action} {qty} {name} @ {self._price_text(ib_order)} "
                 f"(ID: {trade.order.orderId})",
             )
 
@@ -1046,7 +1075,7 @@ class IBClient:
                     filled = int(trade.orderStatus.filled)
                     self._log(
                         LogLevel.ERROR,
-                        f"Close Half {action} {qty} {name} {status} after filling "
+                        f"{what} {action} {qty} {name} {status} after filling "
                         f"{filled}: still holding {size - filled}, SL/TP cover at "
                         f"most {remaining}",
                     )
@@ -1072,7 +1101,7 @@ class IBClient:
             )
 
         except Exception as e:
-            self._log(LogLevel.ERROR, f"Failed to close half: {str(e)}")
+            self._log(LogLevel.ERROR, f"{what} failed: {str(e)}")
             return None
 
     async def set_break_even_stop(self, position: Position) -> bool:

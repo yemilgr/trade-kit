@@ -366,3 +366,39 @@ async def test_close_half_filled_after_a_spurious_cancel_is_not_an_error(
     await asyncio.sleep(client.reject_grace * 3)
 
     assert messages(logs, LogLevel.ERROR) == []
+
+
+async def test_close_part_shrinks_the_bracket_then_sells_that_part(client, ib, logs):
+    ib.hold("AAPL", 10, con_id=265598)
+    bracket(ib, parent_id=10, quantity=10)
+
+    await client.close_part_position(held("AAPL", 10), 3)
+
+    assert [kind for kind, _, _ in ib.events] == ["modify", "modify", "place"]
+    assert [o.totalQuantity for o in ib.modified] == [7, 7]
+    [(_, close)] = ib.placed
+    assert (close.action, close.orderType, close.totalQuantity) == ("SELL", "MKT", 3)
+    assert any(m.startswith("Close 30%: SELL 3 AAPL") for m in messages(logs, LogLevel.INFO))
+
+
+async def test_close_part_that_rounds_up_to_everything_closes_like_close(client, ib):
+    ib.hold("AAPL", 5, con_id=265598)
+    stop = ib.resting_order(AAPL, StopOrder("SELL", 5, 90.0)).order
+
+    await client.close_part_position(held("AAPL", 5), 9)
+
+    assert ib.cancelled == [stop]
+    [(_, close)] = ib.placed
+    assert (close.action, close.totalQuantity) == ("SELL", 5)
+
+
+async def test_close_part_names_its_shortcut_when_it_sends_nothing(client, ib, logs):
+    ib.hold("AAPL", 6, con_id=265598)
+
+    await client.close_part_position(held("AAPL", 10), 3)
+
+    assert ib.events == []
+    assert any(
+        "Close 30% not sent, press Shift+3 again" in m
+        for m in messages(logs, LogLevel.WARNING)
+    )
