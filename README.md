@@ -1,160 +1,177 @@
-# Trading TUI - Interactive Brokers Terminal Interface
+# trade-kit
 
-A simple, safety-focused terminal UI application for Interactive Brokers trading. Built with Textual and ib_async.
+Aplicación de terminal (TUI) para operar acciones y opciones en Interactive Brokers desde el teclado. Construida con [Textual](https://textual.textualize.io/) y [ib_async](https://ib-async.readthedocs.io/).
 
-## Features
+![Pantalla principal: cuenta, posiciones, órdenes abiertas y registro de actividad](docs/screenshots/main.svg)
 
-- **Connection Management**: Connect/reconnect to Interactive Brokers TWS or IB Gateway
-- **Account Overview**: View cash balance, net liquidation, and buying power
-- **Positions**: See all open positions with P&L
-- **Market Data**: Subscribe to real-time quotes for any symbol
-- **Simple Order Entry**: Place market orders (buy/sell shares only) with confirmation
-- **Activity Log**: Track connection events, errors, and order updates
+> **Aviso:** esta aplicación envía órdenes reales cuando se conecta a una cuenta live. Pruébala primero en paper. El trading implica riesgo y el uso es bajo tu responsabilidad.
 
-## Prerequisites
+*Las capturas usan datos de demostración.*
 
-1. **Python 3.12+** installed
-2. **Interactive Brokers TWS or IB Gateway** running locally
-3. **Paper Trading Account** (recommended for initial use)
+## Requisitos
 
-## Installation
+- Python 3.12 o superior
+- [uv](https://docs.astral.sh/uv/)
+- TWS o IB Gateway abierto, con una cuenta de Interactive Brokers (paper o live)
 
-1. Clone or download this repository
+## Primeros pasos
 
-2. Install [uv](https://docs.astral.sh/uv/) if you don't have it
+### 1. Instalar
 
-3. Install dependencies (creates `.venv/` automatically):
-
-   ```bash
-   uv sync
-   ```
-
-4. Configure your connection:
-
-   ```bash
-   cp .env.example .env
-   # Edit .env with your IB connection settings
-   ```
-
-## Configuration
-
-Edit `.env` file with your Interactive Brokers settings:
-
-```env
-IB_HOST=127.0.0.1
-IB_CLIENT_ID=1
+```bash
+git clone git@github.com:yemilgr/trade-kit.git
+cd trade-kit
+uv sync
+cp .env.example .env
 ```
 
-There is no port setting. On connect (and on every reconnect) the app probes
-the standard API ports and uses the one that is open:
+Edita `.env` a tu gusto (ver [Configuración](#configuración)). Los valores del ejemplo son solo un punto de partida: **revisa los porcentajes y `ORDER_TYPE` antes de operar**.
 
-| Port | App | Mode |
-| ---- | --- | ---- |
-| 7497 | TWS | Paper |
-| 7496 | TWS | Live |
-| 4002 | IB Gateway | Paper |
-| 4001 | IB Gateway | Live |
+### 2. Activar la API en TWS o IB Gateway
 
-If a paper port and a live port are open at the same time, the app refuses to
-connect until you close one. It also disconnects if the account IDs disagree
-with the port's mode (paper account IDs start with `D`).
+En **File → Global Configuration → API → Settings**:
 
-### TWS/Gateway Setup
+1. Activa **Enable ActiveX and Socket Clients**.
+2. Añade `127.0.0.1` a **Trusted IPs**.
+3. Desmarca **Read-Only API** (si no, no podrás enviar órdenes).
+4. Deja el puerto por defecto.
 
-1. Open TWS or IB Gateway
-2. Go to **File → Global Configuration → API → Settings**
-3. Enable **"Enable ActiveX and Socket Clients"**
-4. Add `127.0.0.1` to **Trusted IP Addresses**
-5. Keep the default socket port (see the table above); other ports are not discovered
-6. Uncheck **"Read-Only API"** if you want to place orders
-
-## Usage
-
-Run the application:
+### 3. Abrir la aplicación
 
 ```bash
 uv run app.py
 ```
 
-### Keyboard Shortcuts
+La aplicación se conecta sola al arrancar. No hay que configurar el puerto: prueba los estándar y usa el que esté abierto.
 
-- **Tab**: Navigate between widgets
-- **Enter**: Activate buttons/inputs
-- **Ctrl+C**: Quit application
-- **Arrow keys**: Navigate lists and scroll
+| Puerto | Programa | Modo |
+| ------ | -------- | ---- |
+| 7497 | TWS | Paper |
+| 7496 | TWS | Live |
+| 4002 | IB Gateway | Paper |
+| 4001 | IB Gateway | Live |
 
-### Workflow
+Si hay un puerto paper y uno live abiertos a la vez, **no se conecta**: cierra uno y pulsa `r`. El modo activo (PAPER o LIVE) se ve siempre en la barra superior.
 
-1. **Connect**: The app auto-connects on startup. Use "Reconnect" if needed.
-2. **View Account**: Account info updates automatically when connected.
-3. **Check Positions**: Scroll through your open positions.
-4. **Get Quotes**: Enter a symbol (e.g., AAPL) and click "Subscribe" for real-time data.
-5. **Open Stock Positions**: `b` opens a long, `s` opens a short.
-   - Enter the symbol; leave quantity blank to size the trade from `ORDER_BUDGET_PERCENT`
-   - SL/TP brackets follow `ORDER_SL_PERCENT` / `ORDER_TP_PERCENT` (inverted for shorts)
-6. **Close Positions**: select a row and press `x` / Enter (its SL/TP are cancelled first).
-7. **Set SL/TP**: select a row and press `t` to set or move its stop loss and take profit prices.
+### Instalar como comando (opcional)
 
-## Safety Features
-
-- **Confirmation dialogs**: All orders require explicit confirmation
-- **No guessing between paper and live**: Refuses to connect when both are open, and checks the account IDs against the port's mode
-- **Read-only first**: View account/positions before trading
-- **Input validation**: Ensures valid symbols and quantities
-
-## Project Structure
-
-```
-trading_tui/
-├── app.py           # Main Textual TUI application
-├── app.tcss         # Textual CSS layout
-├── src/
-│   ├── ib_client.py # Interactive Brokers client wrapper
-│   ├── ib_config.py # Configuration loader
-│   ├── models.py    # Data models (Account, Position, Quote, etc.)
-│   └── opt_utils.py # Option selection scoring
-├── pyproject.toml   # Project metadata and dependencies
-├── uv.lock          # Locked dependency versions
-├── .env.example     # Example environment configuration
-└── README.md        # This file
+```bash
+./build.sh        # genera el binario y lo instala en ~/.local/bin
+trade-kit
 ```
 
-## Troubleshooting
+El binario lee `~/.config/trade-kit/.env`, que el script crea como enlace al `.env` del proyecto. Para instalarlo en otra carpeta: `INSTALL_DIR=/usr/local/bin ./build.sh`.
 
-**Connection fails:**
+## Funciones principales
 
-- Ensure TWS/IB Gateway is running
-- Check TWS/Gateway listens on a default API port (7497/7496 TWS, 4002/4001 Gateway); the activity log lists the ports tried
-- Close either the paper or the live session if both are running
-- Verify API settings in TWS (socket clients enabled)
-- Check firewall settings
+### La pantalla
 
-**No market data:**
+- **Barra de cuenta:** efectivo, valor neto, poder de compra, límite de pérdida, P&L del día, modo y estado de la conexión.
+- **Positions:** coste, valor de mercado, P&L no realizado y realizado, y los precios de Stop Loss (SL) y Take Profit (TP) activos.
+- **Open orders:** las órdenes pendientes, que puedes cancelar.
+- **Activity log:** todo lo que hace la aplicación, incluidos los motivos por los que rechaza una orden.
 
-- Ensure you have market data subscriptions in your IB account
-- Some symbols require specific data permissions
-- Paper trading accounts have limited real-time data
+### Abrir acciones (`l` long, `s` short)
 
-**Orders not working:**
+<img src="docs/screenshots/open-stock.svg" alt="Diálogo para abrir una posición long en acciones" width="800">
 
-- Verify API is not set to "Read-Only" in TWS
-- Ensure you're connected to the correct account (paper vs. live)
-- Check account has sufficient buying power
+- Indica el símbolo y, si quieres, la cantidad y el precio de stop.
+- Con la cantidad en blanco, el tamaño se calcula según el **riesgo** (`ORDER_RISK_PERCENT`: cuánto pierdes si salta el stop) o, si no está activo, según el **presupuesto** (`ORDER_BUDGET_PERCENT`).
+- La entrada se envía con su SL y TP (bracket) según la configuración.
+- **Extended Hours** permite entrar en pre/post-market con una orden limitada. El SL **no actúa fuera del horario regular**: solo protege a partir de la siguiente apertura.
 
-## Limitations
+### Comprar opciones (`c` call, `p` put)
 
-This is a simple educational tool with intentional limitations:
+Escribe el símbolo y la aplicación elige el contrato OTM: descarta los strikes sin liquidez (volumen, spread, delta, precio) y puntúa el resto por griegas, volumen, spread y volatilidad implícita. El número de contratos sale del presupuesto (sin `ORDER_BUDGET_PERCENT`, compra 1).
 
-- Market orders only (no limit, stop, etc.)
-- Stocks/shares only (no options, futures, forex)
-- Single-leg orders only
-- No advanced features (algo orders, bracket orders, etc.)
-- No backtesting or strategy execution
+### Gestionar el SL y el TP
 
-## License
+<img src="docs/screenshots/set-bracket.svg" alt="Diálogo para fijar Stop Loss y Take Profit" width="800">
 
-MIT License - Use at your own risk. This is educational software for paper trading.
+- `t` fija o mueve el SL y el TP de la posición seleccionada.
+- `b` mueve el stop a **break even** (el precio de entrada). Solo si la posición está en ganancia.
+- `T` cambia el SL por un **trailing stop**, en % o en dólares, y conserva el TP.
 
-## Disclaimer
+### Cerrar posiciones
 
-**This software is for educational purposes only. Trading involves risk. Always test thoroughly with paper trading before considering live trading. The authors assume no responsibility for financial losses.**
+<img src="docs/screenshots/close-half.svg" alt="Confirmación para cerrar la mitad de una posición" width="800">
+
+- `x` cierra todo (cancela antes su SL/TP).
+- `h` cierra la mitad y `Shift+1`…`Shift+9` del 10 % al 90 % (reducen el SL/TP a lo que queda).
+- Fuera del horario regular, las acciones se cierran con una orden limitada al bid/ask. Las opciones solo se negocian en horario regular.
+
+### Protecciones
+
+- Las aperturas y cierres piden confirmación.
+- **Límite de pérdida diaria** (`DAILY_LOSS_PERCENT`): al alcanzarlo se bloquean las aperturas nuevas. Los cierres nunca se bloquean.
+- No abre una posición en acciones en sentido contrario a la que ya tienes en ese símbolo.
+- Comprueba que el tipo de cuenta coincide con el puerto (paper o live).
+
+## Atajos de teclado
+
+| Tecla | Acción |
+| ----- | ------ |
+| `l` | Abrir long en acciones |
+| `s` | Abrir short en acciones |
+| `c` | Comprar call |
+| `p` | Comprar put |
+| `x` / `Enter` | Cerrar la posición seleccionada |
+| `h` / `Espacio` | Cerrar la mitad |
+| `Shift+1` … `Shift+9` | Cerrar del 10 % al 90 % (requiere distribución de teclado de EE. UU.) |
+| `b` | Stop a break even |
+| `t` | Fijar SL / TP |
+| `T` | Trailing stop |
+| `x` / `Espacio` (en órdenes abiertas) | Cancelar la orden seleccionada |
+| `Tab` | Alternar entre posiciones y órdenes |
+| `m` | Maximizar la tabla de posiciones (`m` o `Esc` para volver) |
+| `r` | Reconectar |
+| `Ctrl+C` | Limpiar el registro de actividad |
+| `q` | Salir |
+
+En los diálogos, `Enter` confirma y `Esc` cancela.
+
+## Configuración
+
+Todo se ajusta en `.env`; [`.env.example`](.env.example) tiene todas las opciones comentadas. Las variables de entorno tienen prioridad sobre el archivo. Reinicia la aplicación después de cambiarlo.
+
+| Variable | Qué hace |
+| -------- | -------- |
+| `IB_HOST` | Dirección de TWS/Gateway (`127.0.0.1`) |
+| `IB_CLIENT_ID` | ID de cliente de la API (`1`) |
+| `ORDER_TYPE` | `LMT` o `MKT` para las aperturas (por defecto `LMT`) |
+| `ORDER_SL_PERCENT` | Stop Loss, en % desde la entrada |
+| `ORDER_TP_PERCENT` | Take Profit, en % desde la entrada |
+| `ORDER_TP_R` | Acciones: TP a N veces la distancia del stop (p. ej. `2`) |
+| `ORDER_BUDGET_PERCENT` | % del efectivo asignado a cada apertura |
+| `ORDER_RISK_PERCENT` | Acciones: % del valor neto que arriesgas por operación |
+| `DAILY_LOSS_PERCENT` | Pérdida diaria máxima, en % del valor neto |
+| `OPT_NUM_STRIKES` | Strikes a analizar al elegir una opción |
+| `OPT_ALLOW_0DTE` | Permitir opciones que vencen hoy |
+| `OPT_MIN_VOLUME`, `OPT_MIN_DELTA`, `OPT_TARGET_DELTA` | Criterios de selección de opciones |
+
+### Si también pones órdenes a mano en TWS
+
+Con `IB_CLIENT_ID=1`, la aplicación no puede modificar los SL/TP que pongas a mano en TWS, así que `x`, `h`, `Shift+1`…`9`, `b`, `t` y `T` **se niegan a actuar** mientras existan en esa posición. Para que pueda gestionarlos, usa `IB_CLIENT_ID=0` y activa en TWS **Use negative numbers to bind automatic orders** (solo una conexión puede usar el 0).
+
+## Problemas frecuentes
+
+| Síntoma | Qué revisar |
+| ------- | ----------- |
+| No conecta | Que TWS/Gateway esté abierto con la API activada y en un puerto estándar. El registro indica los puertos probados. |
+| No conecta y hay paper y live abiertos | Cierra uno de los dos y pulsa `r`. |
+| No envía órdenes | **Read-Only API** desmarcado. El registro explica cada rechazo. |
+| Valores en `--` | IB no ha enviado ese dato. Algunas aperturas se bloquean hasta tenerlo. |
+| Sin precios | Suscripciones de datos de mercado de tu cuenta de IB. |
+
+## Desarrollo
+
+```bash
+uv run pytest                                  # tests contra un IB simulado
+uv run python docs/screenshots/generate.py     # regenerar las capturas
+```
+
+La arquitectura está descrita en [`CLAUDE.md`](CLAUDE.md) y el vocabulario del dominio en [`GLOSSARY.md`](GLOSSARY.md). La lectura de señales desde Telegram existe en el código, pero está desactivada.
+
+## Licencia
+
+MIT. El software se ofrece sin garantías; el autor no se hace responsable de pérdidas económicas.
