@@ -5,6 +5,7 @@ then scores the survivors; `best_opt()` returns the top one. `reject_reason()`
 explains why a contract was filtered out.
 """
 
+from collections import Counter
 from dataclasses import dataclass
 from math import isnan, log
 from statistics import mean
@@ -167,6 +168,32 @@ def rank_opts(
     ranked = [(op, score(op)) for op in eligible]
     ranked.sort(key=lambda pair: pair[1], reverse=True)  # Stable: ties keep order
     return ranked
+
+
+@dataclass(frozen=True)
+class ChainRanking:
+    """A chain ranked for the contract picker.
+
+    `ranked`: eligible contracts with their score, best first. `rejected`:
+    how many strikes each filter (by name) turned away.
+    """
+
+    ranked: list[tuple[Opt, float]]
+    rejected: Counter
+
+
+def rank_option_chain(
+    options: list[Opt],
+    budget: float | None = None,
+    criteria: OptCriteria = DEFAULT_CRITERIA,
+) -> ChainRanking:
+    """Filter and score `options`, tallying why the others were rejected."""
+    rejected: Counter = Counter()
+    for op in options:
+        reason = reject_reason(op, budget, criteria)
+        if reason:
+            rejected[reason.split(" ", 1)[0]] += 1
+    return ChainRanking(rank_opts(options, budget, criteria), rejected)
 
 
 def num(value, default: float = 0.0) -> float:

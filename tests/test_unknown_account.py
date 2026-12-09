@@ -61,7 +61,7 @@ async def test_option_open_is_refused_while_the_daily_loss_limit_cant_be_checked
     monkeypatch.setenv("DAILY_LOSS_PERCENT", "2")
     client.account = account
 
-    trades = await client.open_option_position([make_opt()], action="BUY")
+    trades = await client.open_option_position(make_opt(), action="BUY")
 
     assert trades == {}
     assert_refused_as_unchecked(ib, logs, why)
@@ -76,7 +76,7 @@ async def test_option_open_is_refused_while_cash_leaves_no_budget(
     monkeypatch.setenv("ORDER_BUDGET_PERCENT", "10")
     client.account = NO_CASH
 
-    trades = await client.open_option_position([make_opt()], action="BUY")
+    trades = await client.open_option_position(make_opt(), action="BUY")
 
     assert trades == {}
     assert ib.placed == []
@@ -89,7 +89,7 @@ async def test_option_open_with_a_quantity_needs_no_budget(client, ib, monkeypat
     monkeypatch.setenv("ORDER_BUDGET_PERCENT", "10")
     client.account = NO_CASH
 
-    await client.open_option_position([make_opt()], action="BUY", quantity=3)
+    await client.open_option_position(make_opt(), action="BUY", quantity=3)
 
     [(_, order)] = ib.placed
     assert order.totalQuantity == 3
@@ -100,7 +100,7 @@ async def test_option_open_is_sized_from_the_budget_it_computes(
 ):
     monkeypatch.setenv("ORDER_BUDGET_PERCENT", "10")  # 10% of $10,000 cash = $1,000
 
-    await client.open_option_position([make_opt()], action="BUY")
+    await client.open_option_position(make_opt(), action="BUY")
 
     [(_, order)] = ib.placed
     assert order.totalQuantity == 9  # $1,000 / ($1.02 mid x 100) = 9.8
@@ -109,7 +109,7 @@ async def test_option_open_is_sized_from_the_budget_it_computes(
 async def test_option_open_buys_one_contract_without_a_budget_percent(client, ib):
     client.account = NO_CASH
 
-    await client.open_option_position([make_opt()], action="BUY")
+    await client.open_option_position(make_opt(), action="BUY")
 
     [(_, order)] = ib.placed
     assert order.totalQuantity == 1
@@ -133,7 +133,7 @@ async def test_opens_go_out_without_net_liquidation_when_the_limit_is_off(
     ib.set_quote("AAPL", bid=99.9, ask=100.0)
 
     await client.open_equity_position("AAPL", Direction.SHORT, quantity=10)
-    await client.open_option_position([make_opt()], action="BUY")
+    await client.open_option_position(make_opt(), action="BUY")
 
     assert [contract.secType for contract, _ in ib.placed] == ["STK", "OPT"]
     assert messages(logs, LogLevel.WARNING) == []

@@ -18,6 +18,10 @@ _Avoid_: Buy short, sell (ambiguous with closing a long)
 Any Open Long or Open Short; an action that adds new risk to the account. An Open may add to a position in the same direction but never reduces or reverses an opposite one.
 _Avoid_: Buy, entry order
 
+**Contract Picker**:
+The modal shown by `c` / `p` after the symbol: the option contracts that pass the filters, best Score first and preselected, with live bid / ask / mid, delta, gamma and IV. Its order is fixed when it opens; only the numbers refresh. Enter buys the selected contract at its live mid, Escape cancels. It owns the chain's market data lines and cancels them when it closes.
+_Avoid_: Option chooser, confirmation dialog
+
 **Close**:
 An action that flattens an existing position, whatever its direction, cancelling its Bracket first. Never adds risk.
 _Avoid_: Sell, exit

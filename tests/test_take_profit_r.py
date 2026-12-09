@@ -108,7 +108,7 @@ async def test_option_opens_keep_the_percent_target(client, ib, monkeypatch):
     monkeypatch.setenv("ORDER_SL_PERCENT", "50")
     monkeypatch.setenv("ORDER_TP_PERCENT", "50")
 
-    await client.open_option_position([make_opt()], action="BUY")
+    await client.open_option_position(make_opt(), action="BUY")
 
     exits = legs(ib)
     assert exits["STP"].auxPrice == 0.51  # midpoint 1.02

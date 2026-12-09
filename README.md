@@ -82,7 +82,13 @@ El binario lee `~/.config/trade-kit/.env`, que el script crea como enlace al `.e
 
 ### Comprar opciones (`c` call, `p` put)
 
-Escribe el símbolo y la aplicación elige el contrato OTM: descarta los strikes sin liquidez (volumen, spread, delta, precio) y puntúa el resto por griegas, volumen, spread y volatilidad implícita. El número de contratos sale del presupuesto (sin `ORDER_BUDGET_PERCENT`, compra 1).
+Escribe el símbolo y se abre el **selector de contratos**: la aplicación descarta los strikes OTM sin liquidez (volumen, spread, delta, precio), puntúa el resto por griegas, volumen, spread y volatilidad implícita, y te los lista con el mejor preseleccionado.
+
+- Cada fila muestra bid / ask / mid, delta, gamma, IV, volumen y puntuación, **actualizados en vivo**. El orden se fija al abrir: los números cambian, las filas no se mueven. Un contrato que deja de cumplir los filtros se marca en amarillo, pero sigue siendo seleccionable.
+- `↑` / `↓` cambian de contrato, `Enter` entra en la posición y `Escape` cancela. Abajo se ve el número de contratos y el costo estimado del contrato seleccionado.
+- `Enter` entra al **mid en vivo** de ese momento. Se rechaza si el contrato no tiene bid/ask. Si IB se desconecta con el selector abierto, se cierra sin enviar nada.
+- El número de contratos sale del presupuesto (sin `ORDER_BUDGET_PERCENT`, compra 1).
+- Si tu cuenta no tiene datos de opciones en tiempo real, IB entrega datos con retraso y el selector no lo distingue.
 
 ### Gestionar el SL y el TP
 

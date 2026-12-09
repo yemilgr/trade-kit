@@ -5,7 +5,13 @@ import math
 import pytest
 
 from conftest import make_opt
-from src.opt_utils import OptCriteria, best_opt, rank_opts, reject_reason
+from src.opt_utils import (
+    OptCriteria,
+    best_opt,
+    rank_option_chain,
+    rank_opts,
+    reject_reason,
+)
 
 
 def score_of(**overrides) -> float:
@@ -152,3 +158,18 @@ def test_custom_criteria_move_the_volume_floor_and_the_delta_target():
 def test_criteria_need_a_target_delta_above_the_floor():
     with pytest.raises(ValueError):
         OptCriteria(min_abs_delta=0.40, target_delta=0.40)
+
+
+# Ranking a whole chain for the contract picker
+
+
+def test_chain_ranking_lists_eligible_contracts_best_first_and_tallies_rejections():
+    best = make_opt(local_symbol="BEST", delta=0.40)
+    worse = make_opt(local_symbol="WORSE", delta=0.30)
+    thin = make_opt(local_symbol="THIN", volume=10)
+    wide = make_opt(local_symbol="WIDE", bid=1.00, ask=1.40)
+
+    ranking = rank_option_chain([worse, thin, best, wide])
+
+    assert [op.local_symbol for op, _ in ranking.ranked] == ["BEST", "WORSE"]
+    assert dict(ranking.rejected) == {"volume": 1, "spread": 1}

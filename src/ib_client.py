@@ -3,7 +3,7 @@
 import asyncio
 import copy
 import math
-from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 from typing import Callable, Optional, List, Dict
@@ -42,7 +42,7 @@ from .models import (
     LogLevelValue,
     TradingMode,
 )
-from .opt_utils import CONTRACT_MULTIPLIER, num, rank_opts, reject_reason
+from .opt_utils import CONTRACT_MULTIPLIER, num, rank_option_chain, reject_reason
 
 # API ports probed on connect (TWS, then IB Gateway) and the mode each serves.
 IB_PORTS: Dict[int, TradingMode] = {
@@ -118,6 +118,36 @@ def is_set(value: float) -> bool:
     return value == value and value != UNSET_DOUBLE
 
 
+@dataclass
+class OptChain:
+    """An option chain with the market data lines still streaming it.
+
+    `options[i]` is the snapshot of `tickers[i]`. Whoever holds the chain owns
+    the lines (they count against IB's ~100-line limit) and must `release()`.
+    """
+
+    options: List[Opt] = field(default_factory=list)
+    tickers: List[Ticker] = field(default_factory=list)
+    _cancel: Optional[Callable] = None
+    _released: bool = False
+
+    def live(self, option: Opt) -> Opt:
+        """`option` re-read from its streaming ticker (itself if it has none)."""
+        for ticker in self.tickers:
+            if ticker.contract.strike == option.strike:  # one expiry, one right
+                return IBClient._to_opt(ticker, option.right)
+        return option
+
+    def release(self) -> None:
+        """Cancel every market data line; safe to call more than once."""
+        if self._released:
+            return
+        self._released = True
+        if self._cancel:
+            for ticker in self.tickers:
+                self._cancel(ticker.contract)
+
+
 class IBClient:
     """Wrapper for Interactive Brokers API using ib_async.
 
@@ -168,6 +198,10 @@ class IBClient:
         self._pnl_single_conids: set = set()
         # Whether this connection already warned of account values IB didn't send
         self._warned_missing = False
+
+    def log(self, level: LogLevel, message: str):
+        """Write to the activity log, for callers outside the client."""
+        self._log(level, message)
 
     def _log(self, level: LogLevel, message: str):
         """Internal logging method.
@@ -762,17 +796,75 @@ class IBClient:
             self._log(LogLevel.ERROR, f"Failed to open {symbol}: {str(e)}")
             return {}
 
+    def _option_open_refusal(self, action: str, quantity: Optional[int]) -> bool:
+        """Log and return True when an option Open must not go out now."""
+        refusal = self.daily_loss_refusal() if action.upper() == "BUY" else None
+        if refusal:
+            self._log(LogLevel.WARNING, f"{refusal}; blocking new option open")
+            return True
+
+        if (
+            quantity is None
+            and self.budget() is None
+            and self.config.budget_percent()
+        ):
+            # Never 1 contract that may cost more than the Budget allows
+            self._log(
+                LogLevel.WARNING,
+                "Budget can't be computed: account cash is unavailable; "
+                "option order not sent",
+            )
+            return True
+        return False
+
+    def option_quantity(self, mid: float) -> int:
+        """Contracts the Budget buys at `mid` (1 with no Budget)."""
+        budget = self.budget()
+        cost = mid * CONTRACT_MULTIPLIER
+        return int(budget // cost) if budget and cost > 0 else 1
+
+    def rank_option_chain(
+        self, option_chain: List[Opt], action: str = "BUY"
+    ) -> List[tuple[Opt, float]]:
+        """The contracts of `option_chain` an Open may use, best first.
+
+        Empty (with a WARNING saying why) while the Open is refused or no
+        strike passes the filters.
+        """
+        if not self.connected:
+            self._log(LogLevel.ERROR, "Not connected to IB")
+            return []
+        if self._option_open_refusal(action, None):
+            return []
+
+        criteria = self.config.opt_criteria()
+        budget = self.budget()
+        for op in option_chain:
+            reason = reject_reason(op, budget, criteria)
+            if reason:
+                self._log(LogLevel.DEBUG, f"Skipped {op.local_symbol}: {reason}")
+
+        ranking = rank_option_chain(option_chain, budget, criteria)
+        if not ranking.ranked:
+            summary = ", ".join(f"{n} {name}" for name, n in ranking.rejected.most_common())
+            self._log(
+                LogLevel.WARNING,
+                f"No suitable option among {len(option_chain)} strikes"
+                + (f" ({summary})" if summary else ""),
+            )
+        return ranking.ranked
+
     async def open_option_position(
         self,
-        option_chain: List[Opt],
+        option: Opt,
         action: str,  # "BUY" or "SELL"
         order_type: str = "LMT",
         quantity: Optional[int] = None,
     ) -> Dict[str, Trade]:
-        """Place a limit order for an option contract.
+        """Place a limit order for the chosen option contract.
 
         Args:
-            option_chain (List[Opt]): The list of option objects to trade
+            option (Opt): The contract to trade, with the bid/ask to price it at
             action (str): Order action - "BUY" or "SELL"
             quantity (int, optional): Number of contracts to trade. If None, it
                 is sized from the Budget (1 contract with ORDER_BUDGET_PERCENT
@@ -785,46 +877,9 @@ class IBClient:
             self._log(LogLevel.ERROR, "Not connected to IB")
             return {}
 
-        refusal = self.daily_loss_refusal() if action.upper() == "BUY" else None
-        if refusal:
-            self._log(LogLevel.WARNING, f"{refusal}; blocking new option open")
+        if self._option_open_refusal(action, quantity):
             return {}
-
         budget = self.budget()
-        if quantity is None and budget is None and self.config.budget_percent():
-            # Never 1 contract that may cost more than the Budget allows
-            self._log(
-                LogLevel.WARNING,
-                "Budget can't be computed: account cash is unavailable; "
-                "option order not sent",
-            )
-            return {}
-
-        criteria = self.config.opt_criteria()
-        rejected = Counter()
-        for op in option_chain:
-            reason = reject_reason(op, budget, criteria)
-            if reason:
-                rejected[reason.split(" ", 1)[0]] += 1
-                self._log(LogLevel.DEBUG, f"Skipped {op.local_symbol}: {reason}")
-
-        ranked = rank_opts(option_chain, budget, criteria)
-        if not ranked:
-            summary = ", ".join(f"{n} {name}" for name, n in rejected.most_common())
-            self._log(
-                LogLevel.WARNING,
-                f"No suitable option among {len(option_chain)} strikes"
-                + (f" ({summary})" if summary else ""),
-            )
-            return {}
-
-        option, score = ranked[0]
-        self._log(
-            LogLevel.INFO,
-            f"Selected {option.local_symbol}: score {score:.2f}, "
-            f"delta {num(option.delta):.2f}, {len(ranked)} of "
-            f"{len(option_chain)} strikes eligible",
-        )
 
         # 1- Create option contract from Opt object
         option_contract = Option(
@@ -843,9 +898,7 @@ class IBClient:
         # lmt_price = option.ask if action.upper() == "BUY" else option.bid
         lmt_price = round(option.mid, 2)
 
-        # Calculate quantity based on budget and limit price
-        contract_cost = lmt_price * CONTRACT_MULTIPLIER
-        quantity = quantity or (budget // contract_cost if budget and contract_cost > 0 else 1)  # type: ignore
+        quantity = quantity or self.option_quantity(lmt_price)
 
         self._log(
             LogLevel.INFO,
@@ -1904,7 +1957,7 @@ class IBClient:
         moneyness: str = "OTM",
         num_options: int = 10,
         allow_0dte: bool = True,
-    ) -> List[Opt]:
+    ) -> "OptChain":
         """Retrieve options chain for a given stock symbol.
 
         Args:
@@ -1915,11 +1968,12 @@ class IBClient:
             allow_0dte (bool): If False, skip the same-day (0DTE) expiration and
                 use the next available one.
         Returns:
-            List[Opt]: List of options contracts with details.
+            OptChain: the contracts with details and their live tickers. Their
+            market data lines stay open until `release()`: the caller owns them.
         """
         if not self.connected:
             self._log(LogLevel.ERROR, "Not connected to IB")
-            return []
+            return OptChain()
 
         # Step 1: Create and qualify the stock contract
         symbol = symbol.upper()
@@ -1932,7 +1986,7 @@ class IBClient:
             )
         except Exception as e:
             self._log(LogLevel.ERROR, f"Failed to qualify stock {symbol}: {str(e)}")
-            return []
+            return OptChain()
 
         # Get current stock price
         try:
@@ -1945,7 +1999,7 @@ class IBClient:
             self._log(
                 LogLevel.ERROR, f"Failed to get stock price for {symbol}: {str(e)}"
             )
-            return []
+            return OptChain()
 
         # Step 2: Get option chains
         chains = await self.ib.reqSecDefOptParamsAsync(
@@ -1957,7 +2011,7 @@ class IBClient:
 
         if not chains:
             self._log(LogLevel.ERROR, f"No option chains found for {symbol}")
-            return []
+            return OptChain()
 
         # Use the first chain (usually the primary exchange)
         # chain = chains[0]
@@ -1978,7 +2032,7 @@ class IBClient:
                     LogLevel.ERROR,
                     f"No expirations available after excluding 0DTE for {symbol}",
                 )
-                return []
+                return OptChain()
         expiration = expirations[0]
         self._log(LogLevel.INFO, f"Selected expiration: {expiration}")
 
@@ -2007,7 +2061,7 @@ class IBClient:
         # Select the requested number of strikes
         if not filtered_strikes:
             self._log(LogLevel.ERROR, f"No {moneyness} strikes found!")
-            return []
+            return OptChain()
 
         # Step 5: Create option contracts
         selected_strikes = filtered_strikes[:num_options]
@@ -2050,13 +2104,13 @@ class IBClient:
             await asyncio.sleep(self.greeks_wait)
 
             option_list = [self._to_opt(ticker, right) for ticker in option_tickers]
-        finally:
-            # Each streaming line counts against IB's market data limit (~100),
-            # and the chain is only needed for this one selection.
-            for opt_ticker in option_tickers:
-                self.ib.cancelMktData(opt_ticker.contract)
+        except BaseException:
+            # Each streaming line counts against IB's market data limit (~100)
+            OptChain([], option_tickers, self.ib.cancelMktData).release()
+            raise
 
-        return option_list
+        return OptChain(option_list, option_tickers, self.ib.cancelMktData)
+
 
     @staticmethod
     def _to_opt(opt_ticker: Ticker, right: str) -> Opt:

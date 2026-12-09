@@ -22,6 +22,7 @@ from textual.widgets import (
     RadioSet,
 )
 from textual.binding import Binding
+from textual.coordinate import Coordinate
 from textual.reactive import reactive
 from textual.screen import ModalScreen
 from textual import work
@@ -29,6 +30,7 @@ from textual import work
 from src.full_width_table import FullWidthDataTable
 from src.ib_config import ENV_FILE, IBConfig, config_dir
 from src.ib_client import IBClient
+from src.opt_utils import CONTRACT_MULTIPLIER, num, reject_reason
 from src.models import (
     Account,
     Direction,
@@ -145,6 +147,154 @@ class ConfirmOptionOrderScreen(ModalScreen[bool]):
 
     def action_dismiss_cancel(self) -> None:
         self.dismiss((False, ""))
+
+
+REFRESH_SECONDS = 0.5
+
+
+class ContractPickerScreen(ModalScreen):
+    """Modal to pick the option contract an Open will buy.
+
+    `ranked` is the ranking (best first) fixed when the modal opens: rows never
+    move, only their numbers refresh from `read(opt)`, which returns the
+    contract with its live quote and greeks. Dismissed with the chosen contract
+    (read at that moment) or None.
+    """
+
+    DEFAULT_CSS = """
+    ContractPickerScreen {
+        align: center middle;
+        background: rgba(0, 0, 0, 0.85);
+    }
+    #picker_dialog {
+        width: 100;
+        max-width: 98%;
+        height: auto;
+        border: solid #ff6600;
+        background: #0a0a0a;
+        padding: 1 2;
+    }
+    #picker_title {
+        color: #ff6600;
+        text-style: bold;
+        text-align: center;
+        width: 100%;
+    }
+    """
+
+    BINDINGS = [
+        ("escape", "cancel", "Cancel"),
+        Binding("enter", "choose", "Buy", priority=True),
+    ]
+
+    COLUMNS = (
+        "CONTRACT", "STRIKE", "EXPIRY", "BID", "ASK", "MID",
+        "DELTA", "GAMMA", "IV", "VOL", "SCORE",
+    )  # fmt: skip
+
+    def __init__(
+        self,
+        right: str,
+        symbol: str,
+        ranked: list,
+        read,
+        quantity_for,
+        is_connected,
+        still_eligible=None,
+    ):
+        super().__init__()
+        self.right = right
+        self.symbol = symbol
+        self.ranked = ranked
+        self.read = read
+        self.quantity_for = quantity_for
+        self.is_connected = is_connected
+        self.still_eligible = still_eligible or (lambda opt: True)
+
+    def compose(self) -> ComposeResult:
+        with Container(id="picker_dialog"):
+            yield Static(
+                f"-- {self.right} {self.symbol}: PICK A CONTRACT --",
+                id="picker_title",
+            )
+            yield Rule()
+            yield DataTable(id="picker_table", cursor_type="row")
+            yield Rule()
+            yield Static("", id="picker_footer")
+            yield Static("Enter buy  |  Esc cancel", id="picker_hint")
+
+    def on_mount(self) -> None:
+        table = self.query_one(DataTable)
+        table.add_columns(*self.COLUMNS)
+        for opt, score in self.ranked:
+            table.add_row(*self._cells(self.read(opt), score))
+        table.focus()
+        self._show_footer()
+        self.set_interval(REFRESH_SECONDS, self._refresh)
+
+    def _refresh(self) -> None:
+        if not self.is_connected():
+            self.dismiss(None)
+            return
+        table = self.query_one(DataTable)
+        for row, (opt, score) in enumerate(self.ranked):
+            live = self.read(opt)
+            cells = self._cells(live, score)
+            if not self.still_eligible(live):
+                cells = (Text(cells[0], style="yellow"), *cells[1:])
+            for col, value in enumerate(cells):
+                table.update_cell_at(Coordinate(row, col), value)
+        self._show_footer()
+
+    def _selected(self):
+        table = self.query_one(DataTable)
+        row = table.cursor_row
+        return self.ranked[row][0]
+
+    def _show_footer(self, refusal: str = "") -> None:
+        live = self.read(self._selected())
+        if refusal:
+            text = refusal
+        elif live.mid > 0:
+            quantity = self.quantity_for(live.mid)
+            cost = quantity * live.mid * CONTRACT_MULTIPLIER
+            text = f"{quantity} contracts  ~${cost:,.2f}"
+        else:
+            text = "no live bid/ask"
+        self.query_one("#picker_footer", Static).update(text)
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        self._show_footer()
+
+    def action_choose(self) -> None:
+        live = self.read(self._selected())
+        if live.mid <= 0:
+            self._show_footer("no live bid/ask: can't price this contract")
+            return
+        self.dismiss(live)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    @staticmethod
+    def _cells(opt, score: float) -> tuple[str, ...]:
+        def price(value: float) -> str:
+            value = num(value)
+            return f"{value:.2f}" if value > 0 else "--"
+
+        return (
+            opt.local_symbol,
+            f"{opt.strike:g}",
+            opt.expiration,
+            price(opt.bid),
+            price(opt.ask),
+            price(opt.mid),
+            f"{num(opt.delta):.2f}",
+            f"{num(opt.gamma):.4f}",
+            f"{num(opt.implied_volatility):.0%}",
+            f"{num(opt.volume):.0f}",
+            f"{score:.2f}",
+        )
 
 
 class ConfirmStockOrderScreen(
@@ -1043,37 +1193,58 @@ class TradingApp(App):
 
     @work(exclusive=True)
     async def action_order_call(self):
-        confirmed, symbol = await self.push_screen_wait(
-            ConfirmOptionOrderScreen("CALL")
-        )
-        if confirmed and symbol:
-            order_type = self.config.order_type()
-            chain = await self.client.get_opt_chain(
-                symbol,
-                right="C",
-                moneyness="OTM",
-                num_options=self.config.number_of_strikes(),
-                allow_0dte=self.config.allow_0dte(),
-            )
-            await self.client.open_option_position(
-                option_chain=chain, action="BUY", order_type=order_type
-            )
+        await self.order_option("CALL", "C")
 
     @work(exclusive=True)
     async def action_order_put(self):
-        confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen("PUT"))
-        if confirmed and symbol:
-            order_type = self.config.order_type()
-            chain = await self.client.get_opt_chain(
-                symbol,
-                right="P",
-                moneyness="OTM",
-                num_options=self.config.number_of_strikes(),
-                allow_0dte=self.config.allow_0dte(),
+        await self.order_option("PUT", "P")
+
+    async def order_option(self, name: str, right: str) -> None:
+        """Symbol dialog, then the contract picker, then the bracket order."""
+        confirmed, symbol = await self.push_screen_wait(ConfirmOptionOrderScreen(name))
+        if not (confirmed and symbol):
+            return
+        self.client.log(LogLevel.INFO, f"Looking up the {symbol} option chain...")
+        chain = await self.client.get_opt_chain(
+            symbol,
+            right=right,
+            moneyness="OTM",
+            num_options=self.config.number_of_strikes(),
+            allow_0dte=self.config.allow_0dte(),
+        )
+        # The chain's market data lines stream the picker's quotes: whatever
+        # happens from here, they are released once it closes.
+        try:
+            ranked = self.client.rank_option_chain(chain.options)
+            if not ranked:
+                return
+            criteria = self.config.opt_criteria()
+            option = await self.push_screen_wait(
+                ContractPickerScreen(
+                    name,
+                    symbol,
+                    ranked,
+                    read=chain.live,
+                    quantity_for=self.client.option_quantity,
+                    is_connected=lambda: self.client.connected,
+                    still_eligible=lambda opt: reject_reason(
+                        opt, self.client.budget(), criteria
+                    )
+                    is None,
+                )
             )
-            await self.client.open_option_position(
-                option_chain=chain, action="BUY", order_type=order_type
-            )
+        finally:
+            chain.release()
+        if option is None:
+            if not self.client.connected:
+                self.client.log(
+                    LogLevel.ERROR,
+                    "IB disconnected while choosing a contract; no order sent",
+                )
+            return
+        await self.client.open_option_position(
+            option, action="BUY", order_type=self.config.order_type()
+        )
 
     def action_open_long(self):
         self.open_stock(Direction.LONG)
