@@ -14,13 +14,13 @@ Candidate features, highest value first. Each one becomes a `.scratch/<NN>-<feat
 ## Medium priority
 
 - [ ] **Watchlist with live quotes.** A panel of pinned symbols showing last price, % change and volume. `c`/`p`/`l`/`s` open with the selected symbol prefilled.
-- [ ] **Option chain preview before buying.** Today `rank_opts()` picks the contract on its own. Show the top 3–5 candidates (delta, spread, IV, score) in a modal; accept the first or pick another. This shows why each strike was chosen.
+- [x] **Option chain preview before buying.** Today `rank_opts()` picks the contract on its own. Show the top 3–5 candidates (delta, spread, IV, score) in a modal; accept the first or pick another. This shows why each strike was chosen.
 - [ ] **More risk limits.** Max open positions, max trades per day, cooldown after N losses in a row, max exposure per symbol. They go in the same place as `daily_loss_refusal()`.
 - [ ] **Local price alerts.** A macOS toast when a symbol crosses a level or a position reaches ±X%. Reuses `DesktopNotifier`.
 
 ## Low priority / exploratory
 
-- [ ] **Signals with optional prefill.** Turn the Signal feed back on; Enter on a Signal opens the order modal prefilled (symbol, call/put) but never sends anything by itself, so Signals stay information only.
+- [ ] **Signals with optional prefill.** Turn the Signal feed back on; Enter on a Signal opens the order modal prefilled (symbol, call/put) but never sends anything by itself, so Signals stay information onl:wqy.
 - [ ] **Sparkline per position.** Intraday price or P&L trend inside the positions table.
 
 ## Small fixes
