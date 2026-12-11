@@ -49,6 +49,9 @@ from src.telegram_config import TelegramConfig
 from src import telegram_feed
 from src.telegram_feed import TelegramFeed
 
+# How often to ask IB for the orders other clients and TWS placed
+ORDERS_REFRESH_SECONDS = 3.0
+
 SIGNAL_STYLES = {
     SignalAction.OPEN: "bold #00ff41",
     SignalAction.PARTIAL: "bold #ffaa00",
@@ -882,7 +885,10 @@ class TradingApp(App):
                 with Container(id="orders_panel", classes="panel"):
                     yield Static("OPEN ORDERS", classes="panel_title")
                     orders_table = FullWidthDataTable(
-                        id="orders_table", cursor_type="row"
+                        id="orders_table",
+                        cursor_type="row",
+                        # The selected row keeps its colors (side, SL/TP tag)
+                        cursor_foreground_priority="renderable",
                     )
                     orders_table.add_columns(
                         "SYMBOL", "SIDE", "QTY", "TYPE", "PRICE", "TIF", "STATUS"
@@ -912,8 +918,14 @@ class TradingApp(App):
         self.update_clock()
         self.log_config_source()
         self.connect_to_ib()
+        self.set_interval(ORDERS_REFRESH_SECONDS, self.refresh_orders)
         if self.signal_feed_enabled:
             self.start_signal_feed()
+
+    @work(group="orders_refresh")
+    async def refresh_orders(self) -> None:
+        if self.client.connected and self.client.ib.isConnected():
+            await self.client.refresh_orders()
 
     def log_config_source(self):
         if ENV_FILE:
@@ -1144,12 +1156,22 @@ class TradingApp(App):
         # when the cursor would be out of view
         table.scroll_to(scroll_x, scroll_y, animate=False)
 
+    @staticmethod
+    def order_symbol_cell(order: Order) -> Text:
+        """The symbol, after the Bracket marks of a protective leg: `├ ◂ SPY`,
+        the tag red for a Stop Loss and green for a Take Profit."""
+        symbol = display_symbol(order.symbol)
+        if not order.tree:
+            return Text(symbol)
+        color = {"SL": "red", "TP": "green"}.get(order.leg, "")
+        return Text.assemble(f"{order.tree} ", ("◂", color), f" {symbol}")
+
     def on_orders_update(self, orders: list[Order]):
         self._orders = orders
         table = self.query_one("#orders_table", DataTable)
         rows = {
-            str(order.order_id): [
-                Text(display_symbol(order.symbol)),
+            order.row_key: [
+                self.order_symbol_cell(order),
                 Text(
                     order.side.value,
                     style="bold green" if order.side == OrderSide.BUY else "bold red",
@@ -1300,8 +1322,8 @@ class TradingApp(App):
     @work(group="orders")
     async def action_cancel_order(self):
         order = self.selected_order()
-        if order is not None and order.order_id is not None:
-            await self.client.cancel_order(order.order_id)
+        if order is not None:
+            await self.client.cancel_order(order)
 
     @work(exclusive=True)
     async def action_close_position(self):

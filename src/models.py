@@ -293,6 +293,20 @@ class Order:
     limit_price: Optional[float] = None
     stop_price: Optional[float] = None
     tif: str = ""
+    client_id: int = 0
+    perm_id: int = 0
+    # Bracket marks, set on the protective legs shown with other orders of
+    # their Bracket: the tree connector and "SL" / "TP"
+    tree: str = ""
+    leg: str = ""
+
+    @property
+    def row_key(self) -> str:
+        """Identifies the order in the table. Order ids are per client, and
+        unbound TWS orders all have id 0."""
+        if self.order_id:
+            return f"{self.client_id}:{self.order_id}"
+        return f"p{self.perm_id}"
 
     @property
     def display_price(self) -> str:

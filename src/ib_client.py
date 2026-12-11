@@ -177,6 +177,8 @@ class IBClient:
         self.greeks_wait: float = 2.0
         # Seconds to wait for IB to confirm bracket cancels before a Close
         self.cancel_timeout: float = 3.0
+        # Seconds to wait for IB's list of every client's open orders
+        self.orders_timeout: float = 5.0
         # Seconds a cancelled Close Half has to show up filled or live again
         # before it is reported (see close_half_position)
         self.reject_grace: float = 5.0
@@ -198,6 +200,10 @@ class IBClient:
         self._pnl_single_conids: set = set()
         # Whether this connection already warned of account values IB didn't send
         self._warned_missing = False
+        # ib_async allows one open-orders request at a time
+        self._orders_lock = asyncio.Lock()
+        # permIds of other clients' orders IB no longer lists as open
+        self._gone_orders: set[int] = set()
 
     def log(self, level: LogLevel, message: str):
         """Write to the activity log, for callers outside the client."""
@@ -281,6 +287,7 @@ class IBClient:
             self._pnl_single_conids = set()
             # A value still missing on this connection is reported again
             self._warned_missing = False
+            self._gone_orders = set()
 
             # Set up event handlers
             self.ib.accountSummaryEvent += self._on_account_summary
@@ -299,7 +306,7 @@ class IBClient:
             # self.ib.managedAccounts()
             await self.update_account()
             await self.update_positions()
-            self._emit_orders()
+            await self.refresh_orders()
 
             # Subscribe to real-time daily P&L for the account
             if accounts:
@@ -1280,9 +1287,7 @@ class IBClient:
         """
         long = position.quantity > 0
         working = [
-            t
-            for t in self.ib.openTrades()
-            if t.contract.conId == position.con_id and not t.isDone()
+            t for t in self._working_trades() if t.contract.conId == position.con_id
         ]
         legs = self._active_legs(working, "SELL" if long else "BUY")
         orders = [t.order for t in legs]
@@ -1732,7 +1737,7 @@ class IBClient:
         stop left behind reverses the position)."""
         outside = [
             trade
-            for trade in await self.ib.reqAllOpenOrdersAsync()
+            for trade in await self._all_open_orders()
             if trade.contract.conId == contract.conId
             and not trade.isDone()
             and trade.order.action == action
@@ -2496,15 +2501,95 @@ class IBClient:
             limit_price=num(ib_order.lmtPrice) if ib_order.orderType in ("LMT", "STP LMT") else None,
             stop_price=num(ib_order.auxPrice) if ib_order.orderType in ("STP", "STP LMT") else None,
             tif=ib_order.tif,
+            client_id=ib_order.clientId,
+            perm_id=ib_order.permId,
         )
 
+    def _working_trades(self) -> List[Trade]:
+        """Every working order known, whoever placed it."""
+        return [
+            t
+            for t in self.ib.openTrades()
+            if not t.isDone() and t.order.permId not in self._gone_orders
+        ]
+
+    async def _all_open_orders(self) -> List[Trade]:
+        """The open orders of every client and of TWS."""
+        async with self._orders_lock:
+            return await asyncio.wait_for(
+                self.ib.reqAllOpenOrdersAsync(), self.orders_timeout
+            )
+
+    async def refresh_orders(self) -> None:
+        """Fetch every client's open orders and push them to the UI.
+
+        IB sends a client only its own orders and their changes, so the rest
+        (placed by another API client or in TWS) have to be asked for, again
+        and again: one that was filled or cancelled just stops being listed.
+        """
+        try:
+            listed = {t.order.permId for t in await self._all_open_orders()}
+            self._gone_orders = {
+                t.order.permId
+                for t in self.ib.openTrades()
+                if t.order.clientId != self.config.client_id
+                and t.order.permId not in listed
+            }
+            self._emit_orders()
+            changed = [self._set_exits(p) for p in self.positions.values()]
+            if any(changed) and self.on_positions_update:
+                self.on_positions_update(list(self.positions.values()))
+        except Exception as e:
+            self._log(LogLevel.DEBUG, f"Could not refresh open orders: {e!r}")
+
     def active_orders(self) -> List[Order]:
-        """Orders IB reports as still working, oldest first."""
+        """Orders IB reports as still working, oldest first, with the orders
+        of a Bracket together: its Open (while working), Stop Loss, Take
+        Profit. A Bracket goes where its oldest order does."""
         trades = sorted(
-            (t for t in self.ib.openTrades() if not t.isDone()),
+            self._working_trades(),
             key=lambda t: (t.order.permId, t.order.orderId),
         )
-        return [self._to_order(t) for t in trades]
+        parents = {
+            (t.contract.conId, t.order.clientId, t.order.parentId)
+            for t in trades
+            if t.order.parentId
+        }
+
+        def bracket_key(trade: Trade) -> tuple:
+            con_id, order = trade.contract.conId, trade.order
+            own = (con_id, order.clientId, order.orderId)
+            if order.parentId:
+                return (con_id, order.clientId, order.parentId)
+            if order.orderId and own in parents:
+                return own
+            if order.ocaGroup:
+                return (con_id, order.ocaGroup)
+            return own if order.orderId else (con_id, "perm", order.permId)
+
+        brackets: Dict[tuple, List[Trade]] = {}
+        for trade in trades:
+            brackets.setdefault(bracket_key(trade), []).append(trade)
+
+        orders: List[Order] = []
+        for key, members in brackets.items():
+            rows = []
+            for trade in members:
+                order = self._to_order(trade)
+                is_open = (trade.contract.conId, order.client_id, order.order_id) == key
+                if len(members) > 1 and not is_open:
+                    if order.order_type.startswith(("STP", "TRAIL")):
+                        order.leg = "SL"
+                    elif order.order_type == "LMT":
+                        order.leg = "TP"
+                    order.tree = "├"
+                rows.append(order)
+            # Stable: the Open, then Stop Losses, then Take Profits
+            rows.sort(key=lambda o: (bool(o.tree), o.leg != "SL"))
+            if rows[-1].tree:
+                rows[-1].tree = "└"
+            orders += rows
+        return orders
 
     def _emit_orders(self, *_):
         """Push the snapshot of working orders to the UI."""
@@ -2518,7 +2603,16 @@ class IBClient:
     def _on_ib_error(self, req_id: int, code: int, text: str, *_):
         """Log what IB says about an order: ib_async only logs it to stderr,
         which the TUI hides."""
-        trade = next((t for t in self.ib.trades() if t.order.orderId == req_id), None)
+        # IB reports errors on this client's own order ids
+        trade = next(
+            (
+                t
+                for t in self.ib.trades()
+                if t.order.orderId == req_id
+                and t.order.clientId == self.config.client_id
+            ),
+            None,
+        )
         if req_id <= 0 or trade is None:
             return
         name = trade.contract.localSymbol or trade.contract.symbol
@@ -2538,13 +2632,19 @@ class IBClient:
         except Exception as e:
             self._log(LogLevel.ERROR, f"Error processing order status: {str(e)}")
 
-    async def cancel_order(self, order_id: int) -> bool:
-        """Cancel a working order by id. Refuses (WARNING) one trade-kit can't
+    async def cancel_order(self, selected: Order) -> bool:
+        """Cancel a working order, matched by client and id, since order ids
+        repeat across clients. Refuses (WARNING) one trade-kit can't
         manage, such as an order placed by hand in TWS."""
         trade = next(
-            (t for t in self.ib.openTrades() if t.order.orderId == order_id), None
+            (
+                t
+                for t in self._working_trades()
+                if self._to_order(t).row_key == selected.row_key
+            ),
+            None,
         )
-        if trade is None or trade.isDone():
+        if trade is None:
             return False
         name = trade.contract.localSymbol or trade.contract.symbol
         if not self._manageable(trade.order):

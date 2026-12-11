@@ -68,8 +68,8 @@ async def test_client_snapshot_lists_only_working_orders(client, ib):
 async def test_x_and_space_cancel_the_selected_order_from_the_orders_table(app):
     cancelled = []
 
-    async def cancel_order(order_id):
-        cancelled.append(order_id)
+    async def cancel_order(selected):
+        cancelled.append(selected.order_id)
 
     app.client.cancel_order = cancel_order
     async with app.run_test() as pilot:
@@ -93,3 +93,73 @@ async def test_x_still_closes_the_position_from_the_positions_table(app):
         await pilot.press("x")
         await pilot.pause()
         assert isinstance(app.screen, ConfirmClosePositionScreen)
+
+
+def marks(client) -> list[tuple[str, str, str]]:
+    return [(o.order_type, o.tree, o.leg) for o in client.active_orders()]
+
+
+def child(order, parent):
+    order.parentId = parent.order.orderId
+    return order
+
+
+async def test_legs_of_a_filled_open_are_marked_stop_first(client, ib):
+    ib.resting_order(AAPL, LimitOrder("SELL", 10, 120.0, parentId=5))
+    ib.resting_order(AAPL, StopOrder("SELL", 10, 90.0, parentId=5))
+    assert marks(client) == [("STP", "├", "SL"), ("LMT", "└", "TP")]
+
+
+async def test_a_working_open_heads_its_bracket_unmarked(client, ib):
+    parent = ib.resting_order(AAPL, LimitOrder("BUY", 10, 100.0))
+    ib.resting_order(AAPL, child(StopOrder("SELL", 10, 90.0), parent))
+    ib.resting_order(AAPL, child(LimitOrder("SELL", 10, 120.0), parent))
+    assert marks(client) == [("LMT", "", ""), ("STP", "├", "SL"), ("LMT", "└", "TP")]
+
+
+async def test_an_oca_pair_is_a_bracket_and_a_lone_order_is_not(client, ib):
+    ib.resting_order(AAPL, StopOrder("SELL", 10, 90.0, ocaGroup="tk-1"))
+    ib.resting_order(AAPL, LimitOrder("SELL", 10, 120.0, ocaGroup="tk-1"))
+    ib.resting_order(AAPL, StopOrder("SELL", 5, 80.0))
+    assert marks(client) == [
+        ("STP", "├", "SL"),
+        ("LMT", "└", "TP"),
+        ("STP", "", ""),
+    ]
+
+
+async def test_interleaved_brackets_are_listed_together(client, ib):
+    for group, price in (("a", 90.0), ("b", 80.0)):
+        ib.resting_order(AAPL, StopOrder("SELL", 1, price, ocaGroup=group))
+    for group, price in (("a", 120.0), ("b", 130.0)):
+        ib.resting_order(AAPL, LimitOrder("SELL", 1, price, ocaGroup=group))
+    assert [o.stop_price or o.limit_price for o in client.active_orders()] == [
+        90.0, 120.0, 80.0, 130.0,
+    ]
+
+
+async def test_unbound_tws_bracket_shows_both_rows_with_its_marks(app):
+    stop = order(0, perm_id=11, order_type="STP", tree="├", leg="SL")
+    target = order(0, perm_id=12, tree="└", leg="TP")
+    async with app.run_test():
+        app.on_orders_update([stop, target])
+        assert [row[0] for row in cells(app)] == ["├ ◂ AAPL", "└ ◂ AAPL"]
+        table = app.query_one("#orders_table", DataTable)
+        colors = [str(table.get_row_at(i)[0].spans[0].style) for i in range(2)]
+        assert colors == ["red", "green"]
+
+
+async def test_refresh_lists_other_clients_orders_until_ib_drops_them(client, ib):
+    trade = ib.resting_order(AAPL, StopOrder("SELL", 1, 90.0, permId=77), client_id=0)
+    seen = []
+    client.on_orders_update = seen.append
+    await client.refresh_orders()
+    assert [o.stop_price for o in seen[-1]] == [90.0]
+
+    # Cancelled elsewhere: IB just stops listing it, with no status update
+    async def nothing_open():
+        return []
+
+    ib.reqAllOpenOrdersAsync = nothing_open
+    await client.refresh_orders()
+    assert seen[-1] == []

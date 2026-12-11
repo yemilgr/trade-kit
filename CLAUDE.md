@@ -124,7 +124,11 @@ main_container
                        REALIZED(%) shows -- with nothing realized today, the amount alone if closed qty unknown;
                        SL / TP from the working orders: first price +N more, TRAIL, or --)
     orders_panel     ← DataTable of OPEN ORDERS, one row per working order (SYMBOL SIDE QTY TYPE PRICE TIF STATUS);
-                       IBClient pushes a snapshot of ib.openTrades() on new/open/status events; x/space cancel the selected one
+                       a Bracket's orders sit together (Open while working, SL, TP), its legs marked before the symbol
+                       with ├ / └ and a ◂ red (SL) or green (TP); a lone order has no marks;
+                       IBClient pushes a snapshot of ib.openTrades() on new/open/status events; x/space cancel the selected one;
+                       IB streams only this client's orders, so IBClient.refresh_orders() (on connect, then every 3 s)
+                       asks for every client's and drops those no longer listed
   right_col
     log_panel        ← activity log, full height, newest first (last 200); title pinned, lines scroll
                        (signals_panel mounts under it only with signal_feed_enabled; see Signal flow)
