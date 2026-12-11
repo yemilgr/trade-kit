@@ -120,7 +120,9 @@ account_bar        ← ACCOUNT | CASH | NET LIQ | BUYING PWR | LOSS LIMIT | DAIL
 main_container
   left_col         ← both tables take the panel's whole width (FullWidthDataTable)
     positions_panel  ← DataTable (row cursor; three lines per row, text centered; x/Enter closes, h/space closes half;
-                       COST (avg cost × quantity), MKT VALUE; UNREALIZED(%) / REALIZED(%) cells like +150.00 [+30%], the only colored cells, each by its own sign;
+                       COST (avg cost × quantity), MKT VALUE; UNREALIZED(%) / REALIZED(%) cells like +150.00 [+30%], each colored by its own sign;
+                       SYMBOL colored by market direction (`Position.is_bullish`): light blue for a Long or bought call, lilac for a Short or bought put
+                       (a sold put is blue, a sold call lilac); no other cell is colored;
                        REALIZED(%) shows -- with nothing realized today, the amount alone if closed qty unknown;
                        SL / TP from the working orders: first price +N more, TRAIL, or --)
     orders_panel     ← DataTable of OPEN ORDERS, one row per working order (SYMBOL SIDE QTY TYPE PRICE TIF STATUS);

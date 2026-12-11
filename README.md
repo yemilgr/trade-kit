@@ -67,7 +67,7 @@ El binario lee `~/.config/trade-kit/.env`, que el script crea como enlace al `.e
 ### La pantalla
 
 - **Barra de cuenta:** efectivo, valor neto, poder de compra, límite de pérdida, P&L del día, modo y estado de la conexión.
-- **Positions:** coste, valor de mercado, P&L no realizado y realizado, y los precios de Stop Loss (SL) y Take Profit (TP) activos.
+- **Positions:** coste, valor de mercado, P&L no realizado y realizado, y los precios de Stop Loss (SL) y Take Profit (TP) activos. El símbolo va en azul claro si la posición gana cuando el precio sube (largo o call comprada) y en lila si gana cuando baja (short o put comprada).
 - **Open orders:** las órdenes pendientes, que puedes cancelar. Las de un mismo bracket aparecen juntas, marcadas con `├` / `└` y `◂` en rojo (SL) o verde (TP).
 - **Activity log:** todo lo que hace la aplicación, incluidos los motivos por los que rechaza una orden.
 

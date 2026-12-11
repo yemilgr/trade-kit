@@ -378,3 +378,30 @@ async def test_rows_take_three_lines_with_the_text_centered(app):
         await pilot.pause()  # a live tick updates in place: rows keep their height
         assert [row.height for row in table(app).ordered_rows] == [3, 3]
         assert "+60.00" in table(app).render_line(2).text
+
+
+BLUE = "#5fafff"
+LILAC = "#b48cff"
+
+
+# Row 0 is the selected one, row 1 isn't
+@pytest.mark.parametrize("row", [0, 1])
+@pytest.mark.parametrize(
+    "right, quantity, color",
+    [
+        ("", 10, BLUE),  # Long stock
+        ("", -10, LILAC),  # Short stock
+        ("C", 2, BLUE),  # bought call
+        ("P", 2, LILAC),  # bought put
+        ("C", -2, LILAC),  # sold call
+        ("P", -2, BLUE),  # sold put
+    ],
+)
+async def test_symbol_is_colored_by_market_direction(app, row, right, quantity, color):
+    async with app.run_test(size=SIZE) as pilot:
+        positions = [position("AAPL", i, 0.0, quantity=quantity) for i in (1, 2)]
+        for pos in positions:
+            pos.right = right
+        app.on_positions_update(positions)
+        await pilot.pause()
+        assert colors(app, row)[0] == color

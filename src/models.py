@@ -150,12 +150,20 @@ class Position:
     # Shares per contract (100 for an equity option, 1 for a stock): IB's
     # avg_cost is per contract
     multiplier: float = 1.0
+    # The contract's option right ("C" / "P"), empty for a stock
+    right: str = ""
     # Prices of the resting orders that would exit the held position: distinct
     # stops tightest first, take profits nearest first. A trailing stop has no
     # price here (ib_async doesn't keep it current), only its count
     stop_prices: tuple[float, ...] = ()
     target_prices: tuple[float, ...] = ()
     trailing_stops: int = 0
+
+    @property
+    def is_bullish(self) -> bool:
+        """Whether the position gains when the underlying rises: a Long,
+        unless it is a put, whose direction is the other way round."""
+        return (self.quantity > 0) != self.right.startswith("P")
 
     @property
     def total_pnl(self) -> float:

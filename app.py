@@ -65,6 +65,10 @@ LOG_STYLES = {
     LogLevel.INFO: ("INFO", "white"),
 }
 
+# A position's symbol, by the market direction it profits from
+BULLISH_COLOR = "#5fafff"  # light blue
+BEARISH_COLOR = "#b48cff"  # lilac
+
 # Shift+1 to Shift+9 on a U.S. layout: the terminal sends the symbol, not
 # "shift+1". Position in the tuple = tenths of the position to close.
 PARTIAL_KEYS = (
@@ -1108,9 +1112,13 @@ class TradingApp(App):
 
     @staticmethod
     def position_cells(pos: Position) -> list[Text]:
-        # Only the P&L cells are colored; the descriptive ones stay plain
-        values = (
+        # The symbol is colored by market direction and the P&L cells by
+        # their sign; the rest stay plain
+        symbol = Text(
             display_symbol(pos.localSymbol or pos.symbol),
+            style=BULLISH_COLOR if pos.is_bullish else BEARISH_COLOR,
+        )
+        values = (
             f"{pos.quantity:,.0f}",
             f"{pos.avg_cost * pos.quantity:.2f}",
             f"{pos.market_value:,.2f}",
@@ -1122,6 +1130,7 @@ class TradingApp(App):
                 pos.realized_pnl, pos.realized_pnl_percentage()
             )
         return [
+            symbol,
             *(Text(value) for value in values),
             TradingApp.pnl_cell(pos.unrealized_pnl, pos.unrealized_pnl_percentage()),
             realized,

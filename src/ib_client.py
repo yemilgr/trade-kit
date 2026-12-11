@@ -453,6 +453,7 @@ class IBClient:
                     closed_value=closed_value,
                     closed_commission=closed_commission,
                     multiplier=float(item.contract.multiplier or 1),
+                    right=item.contract.right,
                 )
                 self._set_exits(position)
                 self.positions[position.con_id] = position
