@@ -159,6 +159,23 @@ class ConfirmOptionOrderScreen(ModalScreen[bool]):
 REFRESH_SECONDS = 0.5
 
 
+def abbreviate_volume(volume: float) -> str:
+    """1000 -> 1K, 1500 -> 1.5K, 41367 -> 41.4K, 1250000 -> 1.2M; below 1000 as is."""
+    volume = num(volume)
+    for limit, suffix in ((1_000_000, "M"), (1_000, "K")):
+        if volume >= limit:
+            text = f"{volume / limit:.1f}".removesuffix(".0")
+            return f"{text}{suffix}"
+    return f"{volume:.0f}"
+
+
+def format_expiration(expiration: str) -> str:
+    """IB's YYYYMMDD as YYYY-MM-DD; anything else unchanged."""
+    if len(expiration) == 8 and expiration.isdigit():
+        return f"{expiration[:4]}-{expiration[4:6]}-{expiration[6:]}"
+    return expiration
+
+
 class ContractPickerScreen(ModalScreen):
     """Modal to pick the option contract an Open will buy.
 
@@ -174,14 +191,14 @@ class ContractPickerScreen(ModalScreen):
         background: rgba(0, 0, 0, 0.85);
     }
     #picker_dialog {
-        width: 100;
+        width: 80;
         max-width: 98%;
         height: auto;
         border: solid #ff6600;
         background: #0a0a0a;
         padding: 1 2;
     }
-    #picker_title {
+    #picker_title, #picker_expiry {
         color: #ff6600;
         text-style: bold;
         text-align: center;
@@ -195,8 +212,7 @@ class ContractPickerScreen(ModalScreen):
     ]
 
     COLUMNS = (
-        "CONTRACT", "STRIKE", "EXPIRY", "BID", "ASK", "MID",
-        "DELTA", "GAMMA", "IV", "VOL", "SCORE",
+        "STRIKE", "BID", "ASK", "SPREAD", "DELTA", "GAMMA", "IV", "VOL", "SCORE",
     )  # fmt: skip
 
     def __init__(
@@ -225,12 +241,18 @@ class ContractPickerScreen(ModalScreen):
                 id="picker_title",
             )
             yield Rule()
+            yield Static("", id="picker_expiry")
             yield DataTable(id="picker_table", cursor_type="row")
             yield Rule()
             yield Static("", id="picker_footer")
             yield Static("Enter buy  |  Esc cancel", id="picker_hint")
 
     def on_mount(self) -> None:
+        expiry = self.query_one("#picker_expiry", Static)
+        if self.ranked:
+            expiry.update(format_expiration(self.ranked[0][0].expiration))
+        else:
+            expiry.display = False
         table = self.query_one(DataTable)
         table.add_columns(*self.COLUMNS)
         for opt, score in self.ranked:
@@ -290,16 +312,14 @@ class ContractPickerScreen(ModalScreen):
             return f"{value:.2f}" if value > 0 else "--"
 
         return (
-            opt.local_symbol,
             f"{opt.strike:g}",
-            opt.expiration,
             price(opt.bid),
             price(opt.ask),
-            price(opt.mid),
+            price(opt.spread),
             f"{num(opt.delta):.2f}",
             f"{num(opt.gamma):.4f}",
             f"{num(opt.implied_volatility):.0%}",
-            f"{num(opt.volume):.0f}",
+            abbreviate_volume(opt.volume),
             f"{score:.2f}",
         )
 

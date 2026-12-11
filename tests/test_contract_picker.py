@@ -5,7 +5,9 @@ from dataclasses import replace
 from textual.app import App
 from textual.widgets import DataTable, Static
 
-from app import ContractPickerScreen
+import pytest
+
+from app import ContractPickerScreen, abbreviate_volume
 from conftest import make_opt
 
 BEST = make_opt(local_symbol="BEST", strike=505.0, delta=0.40, gamma=0.05)
@@ -54,13 +56,39 @@ async def test_picker_lists_the_ranking_with_the_best_contract_selected():
     app = Host()
     async with app.run_test() as pilot:
         await pilot.pause()
-        assert column(app, "CONTRACT") == ["BEST", "NEXT"]
+        assert column(app, "STRIKE") == ["505", "510"]
         assert column(app, "DELTA") == ["0.40", "0.32"]
         assert column(app, "GAMMA") == ["0.0500", "0.0400"]
         assert table_of(app).cursor_row == 0
         assert str(app.screen.query_one("#picker_title", Static).content) == (
             "-- CALL SPY: PICK A CONTRACT --"
         )
+
+
+async def test_table_has_only_the_wanted_columns_and_the_expiry_heads_it():
+    app = Host(live={"BEST": replace(BEST, volume=41367)})
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        labels = [str(c.label) for c in table_of(app).columns.values()]
+        assert labels == [
+            "STRIKE", "BID", "ASK", "SPREAD", "DELTA", "GAMMA", "IV", "VOL", "SCORE"
+        ]  # fmt: skip
+        assert str(app.screen.query_one("#picker_expiry", Static).content) == (
+            "2026-10-09"
+        )
+        assert column(app, "SPREAD")[0] == "0.04"
+        assert column(app, "VOL")[0] == "41.4K"
+
+
+@pytest.mark.parametrize(
+    "volume, text",
+    [
+        (0, "0"), (850, "850"), (999, "999"), (1000, "1K"), (1500, "1.5K"),
+        (41367, "41.4K"), (1_250_000, "1.2M"), (float("nan"), "0"),
+    ],
+)  # fmt: skip
+def test_abbreviate_volume(volume, text):
+    assert abbreviate_volume(volume) == text
 
 
 async def test_enter_buys_the_contract_the_cursor_moved_to_at_its_live_quote():
@@ -126,7 +154,7 @@ async def test_numbers_refresh_live_without_moving_rows_or_the_cursor():
         app.live["BEST"] = replace(BEST, bid=3.00, ask=3.10)
         await pilot.pause(0.7)
         assert column(app, "BID") == ["3.00", "1.00"]
-        assert column(app, "CONTRACT") == ["BEST", "NEXT"]
+        assert column(app, "STRIKE") == ["505", "510"]
         assert table_of(app).cursor_row == 1
 
 
